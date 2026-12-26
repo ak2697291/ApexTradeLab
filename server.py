@@ -33,6 +33,7 @@ AZURE_ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip()
 AZURE_API_KEY = os.environ.get("AZURE_OPENAI_API_KEY", "").strip()
 AZURE_DEPLOYMENT = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-5-chat-himanshuL").strip()
 PORT = int(os.environ.get("PORT", "8091"))
+HOST = os.environ.get("HOST", "0.0.0.0")
 
 
 class TradeLabHandler(SimpleHTTPRequestHandler):
@@ -55,12 +56,18 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path.split("?")[0] == "/api/ai/status":
+        clean_path = self.path.split("?")[0]
+        if clean_path == "/api/ai/status":
             self._send_json(200, {
                 "configured": bool(AZURE_ENDPOINT and AZURE_API_KEY),
                 "deployment": AZURE_DEPLOYMENT,
                 "provider": "Azure OpenAI"
             })
+            return
+        # Block dotfiles (.env*, .git*), backend source, and deploy config from static serving
+        parts = [p for p in clean_path.split("/") if p]
+        if any(p.startswith(".") for p in parts) or clean_path in ("/server.py", "/render.yaml", "/requirements.txt"):
+            self._send_json(403, {"error": "Forbidden"})
             return
         super().do_GET()
 
@@ -122,6 +129,6 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), TradeLabHandler)
-    print(f"Apex TradeLab running at http://127.0.0.1:{PORT}/ (AI configured: {bool(AZURE_ENDPOINT and AZURE_API_KEY)})", flush=True)
+    server = ThreadingHTTPServer((HOST, PORT), TradeLabHandler)
+    print(f"Apex TradeLab running at http://{HOST}:{PORT}/ (AI configured: {bool(AZURE_ENDPOINT and AZURE_API_KEY)})", flush=True)
     server.serve_forever()
