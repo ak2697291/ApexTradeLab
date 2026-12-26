@@ -1,0 +1,360 @@
+/* Tablet & Mobile Responsive Optimization Layer (iPad 768–1024px · Phones 360–640px) */
+
+html, body {
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+.view-container,
+.main-area,
+.grid > *,
+.card,
+.theory-section-block {
+  min-width: 0;
+}
+.table-wrap {
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Mobile / Tablet Sidebar Backdrop */
+.sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  background: var(--backdrop);
+  backdrop-filter: blur(4px);
+  display: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+.sidebar-backdrop.visible {
+  display: block;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Phone Bottom Quick-Nav (Hidden on tablet/desktop) */
+.mobile-bottom-nav {
+  display: none;
+}
+
+/* ================= TABLET (<= 1024px) ================= */
+@media (max-width: 1024px) {
+  .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grid-asymmetric,
+  .grid-sidebar { grid-template-columns: 1fr; }
+
+  .sticky-list-card {
+    position: static !important;
+    top: auto !important;
+    max-height: 240px;
+  }
+
+  .view-container {
+    padding: 20px 18px 110px;
+  }
+
+  .course-path-rail {
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+  }
+  .path-node {
+    scroll-snap-align: start;
+  }
+
+  .page-hero h1, .page-header h1 { font-size: 26px; }
+}
+
+/* ================= PORTRAIT TABLET / LARGE PHONE (<= 900px) ================= */
+@media (max-width: 900px) {
+  .sidebar {
+    transform: translateX(-105%);
+    visibility: hidden;
+    width: min(296px, 84vw);
+    background: var(--surface) !important;
+    z-index: 55;
+    box-shadow: var(--shadow-md);
+  }
+  .sidebar.open {
+    transform: translateX(0) !important;
+    visibility: visible !important;
+  }
+  .main-area {
+    margin-left: 0 !important;
+  }
+  .topbar {
+    padding: 0 14px;
+    gap: 8px;
+  }
+  .search-label,
+  .search-btn kbd {
+    display: none;
+  }
+  .search-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .sec-ai-tools {
+    margin-left: 0 !important;
+    width: 100%;
+    margin-top: 4px;
+  }
+}
+
+/* ================= MOBILE PHONES (<= 640px) ================= */
+@media (max-width: 640px) {
+  .grid-2,
+  .grid-3,
+  .grid-4,
+  .grid-asymmetric,
+  .grid-sidebar {
+    grid-template-columns: 1fr !important;
+  }
+
+  .bc-section,
+  .bc-sep,
+  #sound-toggle {
+    display: none !important;
+  }
+  .bc-title {
+    font-size: 13.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  .breadcrumb {
+    min-width: 0;
+    flex: 1;
+  }
+  #focus-toggle {
+    padding: 0 9px;
+    height: 34px;
+    font-size: 12px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  #streak-pill {
+    padding: 2px 7px;
+    font-size: 11px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .topbar-left {
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+  }
+  .topbar-right {
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  /* Tighter spacing & readable phone typography */
+  .view-container {
+    padding: 14px 12px calc(136px + env(safe-area-inset-bottom, 0px));
+  }
+  .page-hero {
+    padding: 18px 16px;
+    border-radius: 16px;
+    margin-bottom: 14px;
+  }
+  .page-hero h1,
+  .page-header h1 {
+    font-size: 22px;
+    line-height: 1.22;
+  }
+  .page-hero p,
+  .page-header p {
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  .card {
+    padding: 14px 14px;
+    border-radius: 14px;
+  }
+  .theory-section-block {
+    padding: 14px 13px 12px;
+  }
+  .theory-section-block h2 {
+    font-size: 17px;
+    gap: 8px;
+  }
+  .sec-num-badge {
+    min-width: 28px;
+    height: 28px;
+    font-size: 11.5px;
+    border-radius: 8px;
+  }
+  .theory-body p,
+  .theory-body ul,
+  .theory-body ol {
+    font-size: 14.5px;
+    line-height: 1.62;
+  }
+  .formula-box {
+    font-size: 12px;
+    padding: 10px 12px;
+  }
+
+  /* Single-line scrollable tab bars */
+  .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding: 4px;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 8px 12px;
+    font-size: 12.5px;
+  }
+
+  /* Compact Learning Path Nodes */
+  .course-path-card { padding: 12px; }
+  .path-node {
+    flex: 0 0 82px;
+    min-width: 82px;
+    padding: 8px 6px;
+  }
+  .path-node-icon { font-size: 17px; }
+  .path-node-label { font-size: 10.5px; }
+
+  /* Full-width friendly Deck footer & mode switch */
+  .mode-switch { width: 100%; justify-content: center; }
+  .mode-btn { flex: 1; text-align: center; padding: 6px 8px; font-size: 11.5px; }
+  .deck-footer-bar {
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .deck-footer-bar .btn {
+    flex: 1 1 auto;
+    min-height: 42px;
+    font-size: 13px;
+  }
+  .deck-counter {
+    width: 100%;
+    text-align: center;
+    order: -1;
+    font-size: 11.5px;
+  }
+
+  /* Keep 2-column stat grids crisp on phones */
+  .stat-pill-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kpi-value { font-size: 24px; }
+
+  /* Touch-friendly quiz & form controls (16px prevents iOS auto-zoom!) */
+  input[type="text"],
+  input[type="password"],
+  input[type="number"],
+  select,
+  textarea {
+    font-size: 16px !important;
+    min-height: 42px;
+  }
+  .quiz-option {
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+  .btn { min-height: 38px; }
+
+  /* Modals & AI Drawer */
+  .modal-backdrop {
+    padding: 14px 10px 18px;
+    align-items: flex-end;
+  }
+  .modal,
+  .strat-modal {
+    max-width: 100%;
+    max-height: 92dvh;
+    border-radius: 18px;
+  }
+  .strat-modal-scroll { padding: 14px 14px 20px; }
+  .ai-drawer {
+    width: 100vw;
+    border-left: none;
+  }
+
+  /* Charts: allow graceful horizontal pan instead of microscopic text on wide SVGs */
+  .chart-box {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 8px;
+  }
+
+  /* Native-App Style Mobile Bottom Quick-Nav */
+  .mobile-bottom-nav {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    z-index: 60;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 2px;
+    padding: 6px;
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--bg-elev) 92%, transparent);
+    backdrop-filter: blur(18px);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-md);
+  }
+  .mbn-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 6px 2px;
+    border-radius: 12px;
+    border: none;
+    background: transparent;
+    color: var(--text-dim);
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .mbn-btn span:first-child { font-size: 17px; line-height: 1; }
+  .mbn-btn.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  /* Lift Floating Ask Apex AI pill cleanly above bottom nav */
+  .ai-fab {
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    right: 12px;
+    padding: 10px 14px;
+    font-size: 12.5px;
+  }
+  .toast {
+    bottom: calc(128px + env(safe-area-inset-bottom, 0px));
+    left: 14px;
+    right: 14px;
+    text-align: center;
+  }
+
+  /* Keep AI story pill cards 1-col clean on narrow phones */
+  .ai-story-points {
+    grid-template-columns: 1fr;
+  }
+
+  /* Journal form spans cleanly */
+  #j-form .field[style*="span 2"] {
+    grid-column: span 1 !important;
+  }
+}

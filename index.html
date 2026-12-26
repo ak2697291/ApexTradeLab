@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Apex TradeLab — Beginner to Pro Trading Academy</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/tokens.css?v=20261226g" />
+  <link rel="stylesheet" href="css/layout.css?v=20261226g" />
+  <link rel="stylesheet" href="css/components.css?v=20261226i" />
+  <link rel="stylesheet" href="css/ai.css?v=20261226j" />
+  <link rel="stylesheet" href="css/creative.css?v=20261226m" />
+  <link rel="stylesheet" href="css/responsive.css?v=20261226m" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Sidebar Navigation -->
+    <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="24" height="24" fill="none">
+            <rect x="3" y="13" width="5" height="10" rx="1.4" fill="#ff4d6d"/>
+            <line x1="5.5" y1="9" x2="5.5" y2="25" stroke="#ff4d6d" stroke-width="1.8" stroke-linecap="round"/>
+            <rect x="11.5" y="7" width="5" height="13" rx="1.4" fill="#10e59a"/>
+            <line x1="14" y1="3" x2="14" y2="23" stroke="#10e59a" stroke-width="1.8" stroke-linecap="round"/>
+            <rect x="20" y="4" width="5" height="9" rx="1.4" fill="#38e8ff"/>
+            <line x1="22.5" y1="2" x2="22.5" y2="17" stroke="#38e8ff" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">Apex TradeLab</span>
+          <span class="brand-sub">Beginner → Pro Academy</span>
+        </div>
+        <button id="sidebar-close" class="icon-btn" title="Hide sidebar" aria-label="Hide sidebar">✕</button>
+      </div>
+
+      <div id="sidebar-rank" class="rank-card"></div>
+
+      <nav id="nav-list" class="nav-list"></nav>
+
+      <div class="sidebar-footer">
+        <div class="sprint-mini">
+          <span class="sprint-dot"></span>
+          <div>
+            <div class="sprint-title">Dec 26 – Jan 3 Sprint</div>
+            <div id="sidebar-sprint-sub" class="sprint-sub">0 / 12 Exercises Done</div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menu-toggle" class="icon-btn sidebar-toggle-btn" title="Toggle sidebar" aria-label="Toggle sidebar">☰</button>
+          <div class="breadcrumb">
+            <span id="page-section" class="bc-section">Overview</span>
+            <span class="bc-sep">/</span>
+            <span id="page-title" class="bc-title">Dashboard</span>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span id="streak-pill" class="badge badge-amber mono" title="Daily learning streak">🔥 1d</span>
+          <button id="focus-toggle" class="btn btn-sm" title="Distraction-free Focus Mode" aria-label="Toggle Focus Mode">◎ Focus</button>
+          <button id="sound-toggle" class="icon-btn" title="Toggle celebration sound effects" aria-label="Toggle sound">🔊</button>
+          <button id="search-trigger" class="search-btn" aria-label="Search lessons, strategies, patterns, and books" title="Search lessons, strategies, patterns (Cmd/Ctrl+K)">
+            <span class="search-icon">⌕</span>
+            <span class="search-label">Search academy…</span>
+            <kbd>⌘K</kbd>
+          </button>
+          <button id="theme-toggle" class="icon-btn" title="Toggle light/dark theme" aria-label="Toggle theme">☀</button>
+        </div>
+      </header>
+      <div class="reading-progress-track" aria-hidden="true"><div id="reading-progress-fill" class="reading-progress-fill"></div></div>
+
+      <main id="view-container" class="view-container" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <!-- Mobile / Tablet Sidebar Backdrop -->
+  <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+  <!-- Native-Style Phone Bottom Quick-Nav (shown <= 640px) -->
+  <nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Quick navigation">
+    <button type="button" class="mbn-btn" data-mbn="dashboard"><span>⌂</span><span>Home</span></button>
+    <button type="button" class="mbn-btn" data-mbn="learn"><span>📖</span><span>Learn</span></button>
+    <button type="button" class="mbn-btn" data-mbn="arcade"><span>🎮</span><span>Arcade</span></button>
+    <button type="button" class="mbn-btn" data-mbn="options"><span>⚡</span><span>Options</span></button>
+    <button type="button" class="mbn-btn" data-mbn="scorecard"><span>🏆</span><span>Scores</span></button>
+  </nav>
+
+  <!-- Global Search Modal -->
+  <div id="search-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Search curriculum">
+    <div class="modal search-modal">
+      <div class="search-modal-header">
+        <span>⌕</span>
+        <input id="search-input" type="text" placeholder="Search lessons, candlesticks, options, strategies, indicators, books…" autocomplete="off" />
+        <button id="search-close" class="kbd-btn">ESC</button>
+      </div>
+      <div id="search-results" class="search-results"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Data Layer (Modular & Easily Extensible) -->
+  <script src="data/curriculum.js?v=20261226k"></script>
+  <script src="data/curriculumAdvanced.js?v=20261226k"></script>
+  <script src="data/realLifeExamples.js?v=20261226k"></script>
+  <script src="data/chartPatterns.js?v=20261226d"></script>
+  <script src="data/strategies.js?v=20261226l"></script>
+  <script src="data/strategyGuides.js?v=20261226l"></script>
+  <script src="data/optionsData.js?v=20261226d"></script>
+  <script src="data/exercisesAndQuizzes.js?v=20261226d"></script>
+  <script src="data/references.js?v=20261226d"></script>
+
+  <!-- Core Engines -->
+  <script src="js/math.js?v=20261226d"></script>
+  <script src="js/store.js?v=20261226g"></script>
+  <script src="js/playful.js?v=20261226i"></script>
+  <script src="js/aiMentor.js?v=20261226i"></script>
+  <script src="js/supabaseSync.js?v=20261226g"></script>
+  <script src="js/visuals.js?v=20261226d"></script>
+  <script src="js/lessonVisuals.js?v=20261226d"></script>
+  <script src="js/lessonVisualsDeep.js?v=20261226d"></script>
+  <script src="js/lessonLabs.js?v=20261226d"></script>
+
+  <!-- Interactive Views -->
+  <script src="js/views/dashboard.js?v=20261226j"></script>
+  <script src="js/views/learn.js?v=20261226k"></script>
+  <script src="js/views/arcade.js?v=20261226g"></script>
+  <script src="js/views/tradingTypes.js?v=20261226d"></script>
+  <script src="js/views/chartsLab.js?v=20261226d"></script>
+  <script src="js/views/strategiesLab.js?v=20261226d"></script>
+  <script src="js/views/optionsLab.js?v=20261226d"></script>
+  <script src="js/views/quantLab.js?v=20261226d"></script>
+  <script src="js/views/exercises.js?v=20261226i"></script>
+  <script src="js/views/scorecard.js?v=20261226g"></script>
+  <script src="js/views/references.js?v=20261226g"></script>
+
+  <!-- App Bootstrapper -->
+  <script src="js/app.js?v=20261226m"></script>
+</body>
+</html>
