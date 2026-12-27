@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """
-Apex TradeLab — Local Server + Azure OpenAI Mentor Proxy
+Apex TradeLab — Static Server + Parallel Agentic AI & Live Web Research Proxy
 - Serves static files with no-cache headers (prevents stale JS/CSS issues).
-- Proxies POST /api/ai/chat to Azure OpenAI using credentials from .env.local
-  so API keys are NEVER hardcoded into browser JavaScript and CORS never blocks requests.
+- POST /api/ai/chat  -> single Azure OpenAI completion (used by inline lesson/strategy buttons).
+- POST /api/ai/agent -> parallel multi-agent pipeline:
+    Phase 1 (parallel): Live Wikipedia + DuckDuckGo (+ optional Tavily) web knowledge search.
+    Phase 2 (parallel): Concept & Math Mentor Agent + Pro Risk & Action Coach Agent.
+- GET  /api/config   -> public client config from env (SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY).
+- GET  /api/ai/status -> health & capability check.
 """
+import concurrent.futures
+import html
 import json
 import os
+import re
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,10 +41,352 @@ load_env_file(BASE_DIR / ".env")
 AZURE_ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip()
 AZURE_API_KEY = os.environ.get("AZURE_OPENAI_API_KEY", "").strip()
 AZURE_DEPLOYMENT = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-5-chat-himanshuL").strip()
+TAVILY_API_KEY = os.environ.get("TAVILY_API_KEY", "").strip()
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
 SUPABASE_PUBLISHABLE_KEY = os.environ.get("SUPABASE_PUBLISHABLE_KEY", "").strip()
 PORT = int(os.environ.get("PORT", "8091"))
 HOST = os.environ.get("HOST", "0.0.0.0")
+
+UA = "ApexTradeLab/1.0 (Educational Trading Academy)"
+STOP_WORDS = {
+    "what", "is", "are", "the", "a", "an", "in", "of", "to", "for", "on", "and",
+    "or", "how", "why", "when", "where", "can", "you", "me", "explain", "tell",
+    "about", "with", "this", "that", "from", "my", "like", "give", "show", "do",
+    "does", "should", "would", "could", "i", "am", "im", "please", "simple",
+    "eli5", "example", "examples", "trading", "stock", "market"
+}
+
+
+def clean_search_query(raw: str) -> str:
+    txt = re.sub(r"[^\w\s\-+/]", " ", raw or "").strip()
+    words = [w for w in txt.split() if len(w) > 1]
+    focused = [w for w in words if w.lower() not in STOP_WORDS]
+    core = " ".join((focused or words)[:8]).strip()
+    return core or txt[:80]
+
+
+def http_get_json(url: str, timeout: float = 5.0):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+FINANCE_RE = re.compile(
+    r"\b(finance|financial|trading|trader|trades|stock|stocks|equity|equities|option|options|"
+    r"volatility|portfolio|derivative|derivatives|futures|bond|bonds|market maker|hedge fund|"
+    r"sharpe|kelly criterion|drawdown|candlestick pattern|candlestick chart|technical analysis|arbitrage|liquidity|"
+    r"stop-loss|stop loss|dividend|earnings|etf|forex|cryptocurrency|bitcoin|inflation|"
+    r"valuation|investing|investor|margin|broker|exchange|nasdaq|nyse|nse|nifty|index fund|"
+    r"black-scholes|wyckoff|fibonacci|average true range|moving average|quantitative)\b",
+    re.I
+)
+
+
+GENERIC_QUERY_TERMS = {"option", "options", "crush", "pattern", "patterns", "formula", "strategy", "strategies", "size", "sizing"}
+
+
+def is_finance_relevant(title: str, snippet: str, query: str = "") -> bool:
+    t_low = title.lower()
+    if "disambiguation" in t_low or t_low.startswith("list of ") or t_low.startswith("outline of "):
+        return False
+    hay = f"{title} {snippet}"
+    if not FINANCE_RE.search(hay):
+        return False
+    if query:
+        all_terms = [w.lower() for w in query.split() if len(w) > 3]
+        core_terms = [w for w in all_terms if w not in GENERIC_QUERY_TERMS] or all_terms
+        hay_low = hay.lower()
+        in_title = any(t in t_low for t in core_terms)
+        hits_in_text = sum(1 for t in all_terms if t in hay_low)
+        if not in_title and hits_in_text < min(2, len(all_terms)):
+            return False
+    return True
+
+
+def search_wikipedia(query: str):
+    results = []
+    try:
+        words = query.split()
+        search_attempts = [query]
+        if len(words) >= 3:
+            search_attempts.append(" ".join(words[:2]))
+        search_attempts.append(f"{query} finance")
+        seen_titles = set()
+        for sq in search_attempts:
+            qs = urllib.parse.urlencode({
+                "action": "query",
+                "list": "search",
+                "srsearch": sq,
+                "srlimit": 5,
+                "format": "json",
+                "utf8": 1
+            })
+            data = http_get_json(f"https://en.wikipedia.org/w/api.php?{qs}", timeout=5.0)
+            hits = ((data.get("query") or {}).get("search")) or []
+            for h in hits:
+                title = html.unescape(h.get("title") or "").strip()
+                snippet = html.unescape(re.sub(r"<[^>]+>", "", h.get("snippet") or "")).strip()
+                if not title or title in seen_titles or not is_finance_relevant(title, snippet, query):
+                    continue
+                seen_titles.add(title)
+                slug = urllib.parse.quote(title.replace(" ", "_"))
+                results.append({
+                    "title": title,
+                    "url": f"https://en.wikipedia.org/wiki/{slug}",
+                    "snippet": snippet[:280],
+                    "origin": "Wikipedia"
+                })
+                if len(results) >= 3:
+                    return results
+    except Exception:
+        pass
+    return results
+
+
+def search_duckduckgo(query: str):
+    results = []
+    try:
+        qs = urllib.parse.urlencode({
+            "q": f"{query} trading finance",
+            "format": "json",
+            "no_html": 1,
+            "skip_disambig": 1
+        })
+        data = http_get_json(f"https://api.duckduckgo.com/?{qs}", timeout=5.0)
+        abs_text = html.unescape((data.get("AbstractText") or "").strip())
+        abs_url = (data.get("AbstractURL") or "").strip()
+        abs_head = html.unescape((data.get("Heading") or query).strip())
+        if abs_text and abs_url and is_finance_relevant(abs_head, abs_text, query):
+            results.append({
+                "title": abs_head,
+                "url": abs_url,
+                "snippet": abs_text[:300],
+                "origin": data.get("AbstractSource") or "Web"
+            })
+        for topic in (data.get("RelatedTopics") or [])[:5]:
+            if isinstance(topic, dict) and topic.get("Text") and topic.get("FirstURL"):
+                t_txt = html.unescape(topic["Text"]).strip()
+                t_title = (t_txt.split(" - ")[0])[:80]
+                if not is_finance_relevant(t_title, t_txt, query):
+                    continue
+                results.append({
+                    "title": t_title,
+                    "url": topic["FirstURL"],
+                    "snippet": t_txt[:240],
+                    "origin": "Web"
+                })
+            if len(results) >= 3:
+                break
+    except Exception:
+        pass
+    return results
+
+
+def search_tavily(query: str):
+    if not TAVILY_API_KEY:
+        return []
+    try:
+        payload = json.dumps({
+            "api_key": TAVILY_API_KEY,
+            "query": f"{query} trading finance",
+            "search_depth": "basic",
+            "max_results": 4
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.tavily.com/search",
+            data=payload,
+            method="POST",
+            headers={"Content-Type": "application/json", "User-Agent": UA}
+        )
+        with urllib.request.urlopen(req, timeout=6.0) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        out = []
+        for r in (data.get("results") or [])[:4]:
+            if r.get("url"):
+                out.append({
+                    "title": (r.get("title") or "Web Source")[:90],
+                    "url": r["url"],
+                    "snippet": (r.get("content") or "")[:280],
+                    "origin": "Live Web"
+                })
+        return out
+    except Exception:
+        return []
+
+
+def run_parallel_web_research(raw_query: str):
+    q = clean_search_query(raw_query)
+    if not q:
+        return []
+    sources = []
+    seen = set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        futs = [
+            pool.submit(search_wikipedia, q),
+            pool.submit(search_duckduckgo, q),
+        ]
+        if TAVILY_API_KEY:
+            futs.append(pool.submit(search_tavily, raw_query))
+        for fut in concurrent.futures.as_completed(futs, timeout=7.0):
+            try:
+                for item in fut.result() or []:
+                    u = item.get("url", "").strip()
+                    if u and u not in seen:
+                        seen.add(u)
+                        sources.append(item)
+            except Exception:
+                pass
+    return sources[:5]
+
+
+def call_azure_openai(messages, max_tokens=2600):
+    azure_payload = json.dumps({
+        "messages": messages,
+        "max_completion_tokens": max(2500, min(int(max_tokens), 8000))
+    }).encode("utf-8")
+    upstream = urllib.request.Request(
+        AZURE_ENDPOINT,
+        data=azure_payload,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "api-key": AZURE_API_KEY
+        }
+    )
+    with urllib.request.urlopen(upstream, timeout=60) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    choice = (data.get("choices") or [{}])[0]
+    reply = ((choice.get("message") or {}).get("content") or "").strip()
+    return reply, (data.get("model") or AZURE_DEPLOYMENT)
+
+
+def extract_json_obj(raw: str):
+    if not raw:
+        return None
+    s = raw.strip()
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)```", s)
+    if m:
+        s = m.group(1).strip()
+    try:
+        obj = json.loads(s)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        pass
+    first = s.find("{")
+    last = s.rfind("}")
+    if first != -1 and last > first:
+        try:
+            obj = json.loads(s[first:last + 1])
+            return obj if isinstance(obj, dict) else None
+        except Exception:
+            pass
+    return None
+
+
+def build_agent_context(req_data):
+    ctx = req_data.get("context") or {}
+    view = ctx.get("view") or "Dashboard"
+    detail = ctx.get("detail") or ""
+    progress = ctx.get("progress") or ""
+    academy_hits = ctx.get("academyMatches") or []
+    web_sources = req_data.get("_web_sources") or []
+    hist = req_data.get("history") or []
+
+    acad_txt = "\n".join(
+        f"- [{m.get('type','Item')}] {m.get('title','')}: {m.get('snippet','')}"
+        for m in academy_hits[:5]
+    ) or "None matched."
+    web_txt = "\n".join(
+        f"- [{s.get('origin','Web')}] {s.get('title','')}: {s.get('snippet','')} ({s.get('url','')})"
+        for s in web_sources[:5]
+    ) or "No live web hits returned (use core verified finance knowledge)."
+    hist_txt = "\n".join(
+        f"{h.get('role','user').upper()}: {str(h.get('content',''))[:260]}"
+        for h in hist[-4:]
+    )
+    return (
+        f"Current screen: {view} {('('+detail+')') if detail else ''}\n"
+        f"{progress}\n\n"
+        f"Recent conversation:\n{hist_txt or '(new question)'}\n\n"
+        f"Apex TradeLab matching curriculum:\n{acad_txt}\n\n"
+        f"Live internet knowledge base snippets:\n{web_txt}"
+    )
+
+
+def run_mentor_agent(question: str, mode: str, shared_ctx: str):
+    style_note = {
+        "quick": "Keep every field ultra-crisp and punchy for a 15-second scan.",
+        "code": "Focus workedExample/formula on clean Python pseudocode or exact quantitative implementation.",
+        "deep": "Give a clear, thorough, high-signal structured breakdown with concrete ₹ or $ math."
+    }.get(mode, "Give a crisp, high-signal structured breakdown with concrete ₹ or $ math.")
+
+    system = (
+        "You are the Concept & Math Mentor Agent inside Apex TradeLab.\n"
+        "Audience: Senior Software Engineer learning trading from Beginner to Pro.\n"
+        f"{style_note}\n"
+        "CRITICAL: Return ONLY valid JSON (no markdown fences, no prose outside JSON) matching this exact schema:\n"
+        "{\n"
+        '  "headline": "Punchy 4-8 word title",\n'
+        '  "tldr": "One crisp sentence capturing the entire concept",\n'
+        '  "analogy": "Fun 1-2 sentence SWE or everyday ELI5 analogy",\n'
+        '  "formula": "Exact formula or rule in 1 short line (or empty string if none)",\n'
+        '  "workedExample": "Concrete Indian NSE (₹) or US ($) numerical walkthrough in 2-3 tight lines",\n'
+        '  "keyPoints": [{"label": "2-4 word label", "detail": "Crisp 1-sentence insight"}],\n'
+        '  "takeaway": "One memorable closing line"\n'
+        "}\n"
+        "Provide 3 to 4 keyPoints. Be accurate, honest about risk, and zero fluff."
+    )
+    user_msg = f"Context:\n{shared_ctx}\n\nUser Question: {question}"
+    raw, model = call_azure_openai(
+        [{"role": "system", "content": system}, {"role": "user", "content": user_msg}],
+        max_tokens=2600
+    )
+    parsed = extract_json_obj(raw)
+    if not parsed:
+        parsed = {
+            "headline": "Apex AI Briefing",
+            "tldr": raw[:200],
+            "analogy": "",
+            "formula": "",
+            "workedExample": "",
+            "keyPoints": [{"label": "Explanation", "detail": raw[:900]}],
+            "takeaway": ""
+        }
+    return parsed, model
+
+
+def run_coach_agent(question: str, mode: str, shared_ctx: str):
+    valid_views = "dashboard, learn, tradingTypes, arcade, charts, strategies, options, quant, exercises, scorecard, references"
+    system = (
+        "You are the Pro Risk & Action Coach Agent inside Apex TradeLab.\n"
+        "Your job runs IN PARALLEL with the Concept Mentor: add real-world edge, pitfalls, live web synthesis, a mini self-check quiz, next app navigation action, and follow-up questions.\n"
+        f"Valid app views for nextAction.view: {valid_views}.\n"
+        "CRITICAL: Return ONLY valid JSON (no markdown fences, no prose outside JSON) matching this exact schema:\n"
+        "{\n"
+        '  "proInsight": "1-2 sharp sentences on how experienced/institutional traders actually use this",\n'
+        '  "traps": ["Common beginner mistake #1 (short)", "Common beginner mistake #2 (short)"],\n'
+        '  "webNote": "1 short sentence synthesizing relevant fact from live web snippets (empty string if none)",\n'
+        '  "quiz": {"q": "One crisp active-recall check question", "a": "Short direct answer"},\n'
+        '  "nextAction": {"label": "Short action button label", "view": "one valid view id"},\n'
+        '  "followUps": ["Short follow-up prompt 1", "Short follow-up prompt 2", "Short follow-up prompt 3"]\n'
+        "}"
+    )
+    user_msg = f"Context:\n{shared_ctx}\n\nUser Question: {question}"
+    raw, model = call_azure_openai(
+        [{"role": "system", "content": system}, {"role": "user", "content": user_msg}],
+        max_tokens=2600
+    )
+    parsed = extract_json_obj(raw)
+    if not parsed:
+        parsed = {
+            "proInsight": raw[:320] if raw else "",
+            "traps": [],
+            "webNote": "",
+            "quiz": None,
+            "nextAction": {"label": "Explore Risk & Monte Carlo Lab", "view": "quant"},
+            "followUps": []
+        }
+    return parsed, model
 
 
 class TradeLabHandler(SimpleHTTPRequestHandler):
@@ -43,7 +394,6 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
         super().__init__(*args, directory=str(BASE_DIR), **kwargs)
 
     def end_headers(self):
-        # Always serve fresh assets during learning/development
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
         self.send_header("Pragma", "no-cache")
         self.send_header("Expires", "0")
@@ -71,23 +421,83 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
             self._send_json(200, {
                 "configured": bool(AZURE_ENDPOINT and AZURE_API_KEY),
                 "deployment": AZURE_DEPLOYMENT,
-                "provider": "Azure OpenAI"
+                "provider": "Azure OpenAI",
+                "agentic": True,
+                "webSearch": True,
+                "deepWeb": bool(TAVILY_API_KEY)
             })
             return
-        # Block dotfiles (.env*, .git*), backend source, and deploy config from static serving
         parts = [p for p in clean_path.split("/") if p]
         if any(p.startswith(".") for p in parts) or clean_path in ("/server.py", "/render.yaml", "/requirements.txt"):
             self._send_json(403, {"error": "Forbidden"})
             return
         super().do_GET()
 
-    def do_POST(self):
-        if self.path.split("?")[0] != "/api/ai/chat":
-            self._send_json(404, {"error": "Not found"})
+    def _handle_agent(self, req_data):
+        if not (AZURE_ENDPOINT and AZURE_API_KEY):
+            self._send_json(503, {"error": "AI Mentor is not configured on this server."})
+            return
+        question = (req_data.get("question") or "").strip()
+        if not question:
+            self._send_json(400, {"error": "question is required"})
+            return
+        mode = (req_data.get("mode") or "deep").strip()
+        t0 = time.time()
+
+        # Phase 1: Parallel live internet knowledge retrieval
+        web_sources = run_parallel_web_research(question)
+        research_ms = int((time.time() - t0) * 1000)
+
+        req_data["_web_sources"] = web_sources
+        shared_ctx = build_agent_context(req_data)
+
+        # Phase 2: Parallel multi-agent LLM synthesis
+        t1 = time.time()
+        mentor, coach = None, None
+        model_used = AZURE_DEPLOYMENT
+        errors = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_mentor = pool.submit(run_mentor_agent, question, mode, shared_ctx)
+            f_coach = pool.submit(run_coach_agent, question, mode, shared_ctx)
+            try:
+                mentor, m1 = f_mentor.result(timeout=65)
+                if m1:
+                    model_used = m1
+            except Exception as exc:
+                errors.append(f"mentor: {exc}")
+            try:
+                coach, m2 = f_coach.result(timeout=65)
+                if m2:
+                    model_used = m2
+            except Exception as exc:
+                errors.append(f"coach: {exc}")
+
+        if not mentor and not coach:
+            self._send_json(502, {"error": " | ".join(errors) or "Agent pipeline failed"})
             return
 
-        if not (AZURE_ENDPOINT and AZURE_API_KEY):
-            self._send_json(503, {"error": "AI Mentor is not configured. Add AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY to .env.local and restart server.py."})
+        synthesis_ms = int((time.time() - t1) * 1000)
+        total_ms = int((time.time() - t0) * 1000)
+        acad_matches = (req_data.get("context") or {}).get("academyMatches") or []
+        self._send_json(200, {
+            "mentor": mentor,
+            "coach": coach,
+            "sources": web_sources,
+            "telemetry": {
+                "agents": ["Web Research", "Academy Context", "Concept Mentor", "Risk Coach"],
+                "researchMs": research_ms,
+                "synthesisMs": synthesis_ms,
+                "totalMs": total_ms,
+                "webSourceCount": len(web_sources),
+                "academyMatchCount": len(acad_matches),
+                "model": model_used
+            }
+        })
+
+    def do_POST(self):
+        clean_path = self.path.split("?")[0]
+        if clean_path not in ("/api/ai/chat", "/api/ai/agent"):
+            self._send_json(404, {"error": "Not found"})
             return
 
         try:
@@ -98,39 +508,22 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
             self._send_json(400, {"error": f"Invalid JSON body: {exc}"})
             return
 
+        if clean_path == "/api/ai/agent":
+            self._handle_agent(req_data)
+            return
+
+        if not (AZURE_ENDPOINT and AZURE_API_KEY):
+            self._send_json(503, {"error": "AI Mentor is not configured. Add AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_API_KEY to .env.local and restart server.py."})
+            return
+
         messages = req_data.get("messages")
         if not isinstance(messages, list) or not messages:
             self._send_json(400, {"error": "messages must be a non-empty list"})
             return
 
-        max_tokens = int(req_data.get("max_completion_tokens", 2800))
-        max_tokens = max(2500, min(max_tokens, 8000))
-
-        azure_payload = json.dumps({
-            "messages": messages[-20:],  # bound context window cleanly
-            "max_completion_tokens": max_tokens
-        }).encode("utf-8")
-
-        upstream = urllib.request.Request(
-            AZURE_ENDPOINT,
-            data=azure_payload,
-            method="POST",
-            headers={
-                "Content-Type": "application/json",
-                "api-key": AZURE_API_KEY
-            }
-        )
-
         try:
-            with urllib.request.urlopen(upstream, timeout=60) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                choice = (data.get("choices") or [{}])[0]
-                reply = ((choice.get("message") or {}).get("content") or "").strip()
-                self._send_json(200, {
-                    "reply": reply,
-                    "model": data.get("model") or AZURE_DEPLOYMENT,
-                    "usage": data.get("usage")
-                })
+            reply, model = call_azure_openai(messages[-20:], req_data.get("max_completion_tokens", 2800))
+            self._send_json(200, {"reply": reply, "model": model})
         except urllib.error.HTTPError as err:
             err_body = err.read().decode("utf-8", errors="ignore")
             self._send_json(err.code, {"error": f"Azure OpenAI HTTP {err.code}: {err_body[:400]}"})
