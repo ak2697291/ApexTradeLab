@@ -513,3 +513,197 @@
   background: linear-gradient(135deg, rgba(16, 229, 154, 0.14) 0%, rgba(99, 102, 241, 0.16) 55%, rgba(6, 182, 212, 0.14) 100%);
   border: 1px solid rgba(56, 232, 255, 0.35);
 }
+
+/* ===== Live Code-Generated Visuals inside Ask Apex AI ===== */
+.ai-visual-card {
+  position: relative;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ai-visual-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ai-visual-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--violet);
+}
+.ai-visual-title {
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  margin-top: 1px;
+}
+.ai-visual-tools {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.ai-vis-btn {
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.ai-vis-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.ai-visual-body {
+  width: 100%;
+  overflow-x: auto;
+}
+.ai-vis-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 12px;
+}
+.ai-vis-hover { cursor: crosshair; transition: opacity 0.14s ease; }
+.ai-vis-hover:hover { opacity: 0.8; }
+.ai-visual-cap {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  line-height: 1.4;
+}
+.ai-vis-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.ai-vis-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ai-vis-legend i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+.ai-vis-tooltip {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+  pointer-events: none;
+  z-index: 4;
+}
+.ai-vis-tooltip.hidden { display: none; }
+
+/* Flow Grid */
+.ai-flow-grid {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ai-flow-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 480px) {
+  .ai-flow-grid, .ai-flow-grid.cols-3 { grid-template-columns: 1fr; }
+}
+.ai-flow-node {
+  padding: 10px;
+  border-radius: 11px;
+  background: var(--chart-bg);
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--node-col, var(--accent));
+}
+.ai-flow-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--node-col, var(--accent));
+  color: #091020;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  margin-bottom: 5px;
+}
+.ai-flow-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.28;
+}
+.ai-flow-detail {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 3px;
+  line-height: 1.38;
+}
+
+/* Split Allocation Bar */
+.ai-split-wrap { margin-top: 8px; }
+.ai-split-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-hover);
+  gap: 2px;
+}
+.ai-split-bar > div { height: 100%; }
+
+/* Fullscreen Visual Modal */
+.ai-vis-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  background: var(--backdrop);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.ai-vis-modal.hidden { display: none; }
+.ai-vis-modal-box {
+  width: min(860px, 96vw);
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: 20px;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+}
+
+@keyframes aiFadeUp {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}

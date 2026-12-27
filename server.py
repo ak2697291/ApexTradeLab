@@ -355,6 +355,36 @@ def run_mentor_agent(question: str, mode: str, shared_ctx: str):
     return parsed, model
 
 
+def run_visual_agent(question: str, mode: str, shared_ctx: str):
+    system = (
+        "You are the Visual Designer Agent inside Apex TradeLab.\n"
+        "Create ONE crisp, accurate, creative data visualization or diagram JSON that visually teaches the user's question and worked example using real numbers.\n"
+        "Choose the BEST type from these 6 schemas and return ONLY valid JSON (no markdown fences, no commentary):\n\n"
+        "1) Candlestick + levels (price action, breakouts, patterns, entries/stops/targets):\n"
+        '{"type":"candles","title":"...","caption":"...","candles":[{"lbl":"D1","o":100,"h":104,"l":98,"c":103},... (6-12 realistic bars)],"overlay":[100,101,... optional EMA same length],"levels":[{"label":"Entry","price":105,"tone":"accent"},{"label":"Stop","price":99,"tone":"bear"},{"label":"Target","price":117,"tone":"bull"}]}\n\n'
+        "2) Bar chart (comparisons, risk vs reward, strategy stats, fees, drawdowns):\n"
+        '{"type":"bars","title":"...","caption":"...","bars":[{"label":"Risk 1%","value":5000,"display":"₹5,000","sub":"Max Loss","tone":"bear"},{"label":"Target 2R","value":10000,"display":"₹10,000","sub":"Reward","tone":"bull"}]}\n\n'
+        "3) Line / payoff curve (options payoffs, equity curves, theta decay, IV crush, compounding):\n"
+        '{"type":"line","title":"...","caption":"...","xLabel":"Underlying Price","showZero":true,"series":[{"name":"Expiration","tone":"bull","points":[{"x":90,"y":-5},{"x":100,"y":0},{"x":110,"y":5}]},{"name":"T+0 Today","tone":"accent","dashed":true,"points":[...]}],"markers":[{"x":100,"label":"Strike 100","tone":"amber"}]}\n\n'
+        "4) Flow diagram (process steps, execution engines, roadmaps, psychology loops, rules):\n"
+        '{"type":"flow","title":"...","caption":"...","steps":[{"badge":"1","title":"Check Trend","detail":"Price > SMA 200","tone":"accent"},... (3-6 nodes)]}\n\n'
+        "5) Risk/Allocation gauge (position sizing %, Kelly, portfolio heat, win probability):\n"
+        '{"type":"gauge","title":"...","caption":"...","pct":1,"valueLabel":"1%","metricLabel":"Risk / Trade","tone":"bull","stats":[{"label":"Account","value":"₹5,00,000","tone":"accent"},{"label":"Max Loss (1R)","value":"₹5,000","tone":"bear"},{"label":"Shares","value":"100","tone":"bull"}],"segments":[{"label":"At Risk","value":5000,"display":"₹5k","tone":"bear"},{"label":"Deployed","value":295000,"display":"₹2.95L","tone":"accent"},{"label":"Cash Reserve","value":200000,"display":"₹2L","tone":"bull"}]}\n\n'
+        "6) Creative custom SVG (ONLY for metaphors like order book ladder, seesaw, coiled spring, bell curve vs fat tails — viewBox='0 0 520 240', use CSS vars var(--chart-bg), var(--surface-2), var(--accent), var(--bull), var(--bear), var(--amber), var(--violet), var(--text), var(--text-dim), NO <script>, NO external URLs):\n"
+        '{"type":"svg_custom","title":"...","caption":"...","svg":"<svg viewBox=\'0 0 520 240\'>...</svg>"}\n\n'
+        "Be accurate with numbers and pick the visual that teaches the concept INSTANTLY."
+    )
+    user_msg = f"Context:\n{shared_ctx}\n\nMode: {mode}\nUser Question: {question}"
+    raw, model = call_azure_openai(
+        [{"role": "system", "content": system}, {"role": "user", "content": user_msg}],
+        max_tokens=2800
+    )
+    parsed = extract_json_obj(raw)
+    if parsed and parsed.get("type"):
+        return parsed, model
+    return None, model
+
+
 def run_coach_agent(question: str, mode: str, shared_ctx: str):
     valid_views = "dashboard, learn, tradingTypes, arcade, charts, strategies, options, quant, exercises, scorecard, references"
     system = (
@@ -451,14 +481,15 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
         req_data["_web_sources"] = web_sources
         shared_ctx = build_agent_context(req_data)
 
-        # Phase 2: Parallel multi-agent LLM synthesis
+        # Phase 2: Parallel multi-agent LLM synthesis (3 specialized agents concurrently!)
         t1 = time.time()
-        mentor, coach = None, None
+        mentor, coach, visual = None, None, None
         model_used = AZURE_DEPLOYMENT
         errors = []
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
             f_mentor = pool.submit(run_mentor_agent, question, mode, shared_ctx)
             f_coach = pool.submit(run_coach_agent, question, mode, shared_ctx)
+            f_visual = pool.submit(run_visual_agent, question, mode, shared_ctx)
             try:
                 mentor, m1 = f_mentor.result(timeout=65)
                 if m1:
@@ -471,6 +502,12 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
                     model_used = m2
             except Exception as exc:
                 errors.append(f"coach: {exc}")
+            try:
+                visual, m3 = f_visual.result(timeout=65)
+                if m3:
+                    model_used = m3
+            except Exception as exc:
+                errors.append(f"visual: {exc}")
 
         if not mentor and not coach:
             self._send_json(502, {"error": " | ".join(errors) or "Agent pipeline failed"})
@@ -482,14 +519,16 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
         self._send_json(200, {
             "mentor": mentor,
             "coach": coach,
+            "visual": visual,
             "sources": web_sources,
             "telemetry": {
-                "agents": ["Web Research", "Academy Context", "Concept Mentor", "Risk Coach"],
+                "agents": ["Web Research", "Academy Context", "Concept Mentor", "Risk Coach", "Visual Designer"],
                 "researchMs": research_ms,
                 "synthesisMs": synthesis_ms,
                 "totalMs": total_ms,
                 "webSourceCount": len(web_sources),
                 "academyMatchCount": len(acad_matches),
+                "hasVisual": bool(visual),
                 "model": model_used
             }
         })
