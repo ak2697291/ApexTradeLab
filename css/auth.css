@@ -435,6 +435,7 @@ body.auth-locked #app,
 body.auth-locked #mobile-bottom-nav,
 body.auth-locked .ai-fab,
 body.auth-locked .ai-drawer,
+body.auth-locked #ai-backdrop,
 body.auth-locked #sidebar-backdrop,
 body.auth-locked #search-modal {
   display: none !important;

@@ -6,7 +6,7 @@ window.TA_AI = (function () {
   let busy = false;
   let activeMode = 'deep'; // 'deep' | 'quick' | 'code'
   let statusInfo = { configured: false, deployment: 'gpt-5-chat-himanshuL', agentic: true, webSearch: true };
-  let drawerEl = null, msgEl = null, inputEl = null, subEl = null;
+  let drawerEl = null, backdropEl = null, msgEl = null, inputEl = null, subEl = null;
 
   function saveHistory() {
     try { localStorage.setItem(HIST_KEY, JSON.stringify(history.slice(-20))); } catch { /* ignore */ }
@@ -253,13 +253,19 @@ window.TA_AI = (function () {
   function open(autoPrompt = null) {
     if (!drawerEl) init();
     drawerEl.classList.add('open');
+    if (backdropEl) backdropEl.classList.add('open');
+    document.body.style.overflow = 'hidden';
     checkStatus();
     renderMessages();
     if (autoPrompt) send(autoPrompt);
     else setTimeout(() => inputEl && inputEl.focus(), 180);
   }
 
-  function close() { if (drawerEl) drawerEl.classList.remove('open'); }
+  function close() {
+    if (drawerEl) drawerEl.classList.remove('open');
+    if (backdropEl) backdropEl.classList.remove('open');
+    document.body.style.overflow = '';
+  }
   function toggle() { drawerEl && drawerEl.classList.contains('open') ? close() : open(); }
 
   async function send(text) {
@@ -316,9 +322,17 @@ window.TA_AI = (function () {
     fab.addEventListener('click', toggle);
     document.body.appendChild(fab);
 
+    backdropEl = document.createElement('div');
+    backdropEl.id = 'ai-backdrop';
+    backdropEl.className = 'ai-backdrop';
+    backdropEl.addEventListener('click', close);
+    document.body.appendChild(backdropEl);
+
     drawerEl = document.createElement('aside');
     drawerEl.id = 'ai-drawer';
     drawerEl.className = 'ai-drawer';
+    drawerEl.setAttribute('role', 'dialog');
+    drawerEl.setAttribute('aria-modal', 'true');
     drawerEl.setAttribute('aria-label', 'Apex AI Trading Mentor');
     drawerEl.innerHTML = `
       <div class="ai-header">
@@ -327,6 +341,7 @@ window.TA_AI = (function () {
           <div id="ai-status-sub" class="ai-sub">Checking connection…</div>
         </div>
         <div class="row" style="gap:6px">
+          <button id="ai-expand" class="icon-btn" title="Toggle full screen" aria-label="Toggle full screen">⤢</button>
           <button id="ai-clear" class="btn btn-sm btn-ghost" title="Clear chat">🗑</button>
           <button id="ai-close" class="icon-btn" aria-label="Close AI Mentor">✕</button>
         </div>
@@ -358,6 +373,14 @@ window.TA_AI = (function () {
     subEl = drawerEl.querySelector('#ai-status-sub');
 
     drawerEl.querySelector('#ai-close').addEventListener('click', close);
+    const expBtn = drawerEl.querySelector('#ai-expand');
+    if (expBtn) {
+      expBtn.addEventListener('click', () => {
+        const fs = drawerEl.classList.toggle('fullscreen');
+        expBtn.textContent = fs ? '⤡' : '⤢';
+        expBtn.title = fs ? 'Exit full screen' : 'Toggle full screen';
+      });
+    }
     drawerEl.querySelector('#ai-clear').addEventListener('click', () => { history = []; saveHistory(); renderMessages(); });
     drawerEl.querySelectorAll('[data-mode]').forEach(b => {
       b.addEventListener('click', () => {
@@ -373,6 +396,11 @@ window.TA_AI = (function () {
 
     document.addEventListener('keydown', e => {
       if ((e.metaKey || e.ctrlKey) && e.key === '/') { e.preventDefault(); toggle(); }
+      else if (e.key === 'Escape' && drawerEl.classList.contains('open')) {
+        const visModal = document.getElementById('ai-vis-modal');
+        if (visModal && !visModal.classList.contains('hidden')) visModal.classList.add('hidden');
+        else close();
+      }
     });
     checkStatus();
     renderMessages();
