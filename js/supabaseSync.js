@@ -79,25 +79,6 @@ window.TA_SUPABASE = (function () {
   }
 
   function updateStatusPill() {
-    const pill = document.getElementById('cloud-sync-pill');
-    if (pill) {
-      if (!isSignedIn()) {
-        pill.classList.add('hidden');
-      } else {
-        pill.classList.remove('hidden');
-        if (syncState === 'syncing') {
-          pill.textContent = '☁ Syncing…';
-          pill.className = 'badge badge-accent xs mono cloud-pill';
-        } else if (syncState === 'error') {
-          pill.textContent = '☁ Offline';
-          pill.className = 'badge badge-amber xs mono cloud-pill';
-        } else {
-          pill.textContent = '☁ Synced';
-          pill.className = 'badge badge-bull xs mono cloud-pill';
-          pill.title = cfg.lastSyncAt ? `Last synced: ${new Date(cfg.lastSyncAt).toLocaleString()}` : 'Connected to Supabase';
-        }
-      }
-    }
     if (window.TA_AUTH && typeof TA_AUTH.render === 'function') TA_AUTH.render();
   }
 
@@ -142,7 +123,7 @@ window.TA_SUPABASE = (function () {
   async function req(path, opts = {}, retryAuth = true) {
     await ensureConfig();
     if (!isConfigured()) {
-      throw new Error('Supabase is not configured on this server. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY environment variables.');
+      throw new Error('Accounts are temporarily unavailable. Your progress is still saved on this device.');
     }
     const token = opts.token !== undefined ? opts.token : cfg.accessToken;
     const res = await fetch(`${runtimeUrl}${path}`, {
@@ -381,12 +362,22 @@ window.TA_SUPABASE = (function () {
   }
 
   // Debounced auto-sync on any local progress/journal/arcade/AI change
+  let pendingPush = false;
   function scheduleAutoPush() {
     if (pulling || !cfg.autoSync || !isSignedIn()) return;
+    pendingPush = true;
     clearTimeout(autoPushTimer);
     autoPushTimer = setTimeout(() => {
+      pendingPush = false;
       pushState().catch(() => {});
     }, 1500);
+  }
+
+  function flushPendingPush() {
+    if (!pendingPush || pulling || !isSignedIn()) return;
+    pendingPush = false;
+    clearTimeout(autoPushTimer);
+    pushState().catch(() => {});
   }
 
   // Hydrate ALL 8 public read-only catalog tables from Supabase when seeded (graceful offline fallback)
@@ -459,7 +450,7 @@ window.TA_SUPABASE = (function () {
     } catch { return false; }
   }
 
-  // Boot hook: load server env config first, then hydrate catalog & auto-pull user cloud progress
+  // Boot hook: load server env config first, then silently hydrate catalog & keep user progress synced
   async function init() {
     updateStatusPill();
     const ok = await ensureConfig();
@@ -468,6 +459,19 @@ window.TA_SUPABASE = (function () {
       pullState().catch(() => {});
     }
     hydrateCatalogIfAvailable().catch(() => {});
+
+    // Automatic multi-device & offline recovery triggers (zero manual sync buttons needed!)
+    window.addEventListener('online', () => {
+      if (!isSignedIn()) return;
+      if (pendingPush) flushPendingPush();
+      else pullState().catch(() => {});
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!isSignedIn()) return;
+      if (document.visibilityState === 'hidden') flushPendingPush();
+      else if (document.visibilityState === 'visible' && !pendingPush) pullState().catch(() => {});
+    });
+    window.addEventListener('beforeunload', flushPendingPush);
   }
 
   return {

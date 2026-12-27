@@ -268,10 +268,6 @@
     progFill.style.width = `${pct}%`;
   }, { passive: true });
 
-  // Cloud Sync pill click → jump straight to Scorecard Supabase tab
-  const cloudPill = document.getElementById('cloud-sync-pill');
-  if (cloudPill) cloudPill.addEventListener('click', () => navigate('scorecard', 'supabase'));
-
   // Global Sign In / Account Menu / Auth Modal
   if (window.TA_AUTH && typeof TA_AUTH.init === 'function') {
     TA_AUTH.init({
@@ -280,7 +276,7 @@
     });
   }
 
-  // Boot: restore exact screen from URL hash or localStorage + init Supabase cloud sync
+  // Boot background persistence & catalog loader
   if (window.TA_SUPABASE && typeof TA_SUPABASE.init === 'function') TA_SUPABASE.init();
   if (window.TA_AI) TA_AI.init();
   window.addEventListener('hashchange', () => {

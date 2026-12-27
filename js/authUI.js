@@ -17,13 +17,13 @@ window.TA_AUTH = (function () {
   }
 
   function syncLabel() {
-    if (!window.TA_SUPABASE) return { text: 'Offline', cls: 'error', detail: 'Sync unavailable' };
+    if (!window.TA_SUPABASE) return { text: 'Saved locally', cls: 'synced', detail: 'Saved on this device' };
     const cfg = TA_SUPABASE.getCfg();
     const st = TA_SUPABASE.getSyncState ? TA_SUPABASE.getSyncState() : 'idle';
-    if (st === 'syncing') return { text: 'Syncing…', cls: 'syncing', detail: 'Syncing to Supabase…' };
-    if (st === 'error') return { text: 'Offline', cls: 'error', detail: 'Will retry automatically' };
-    const t = cfg.lastSyncAt ? `Synced ${new Date(cfg.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Cloud sync active';
-    return { text: 'Synced', cls: 'synced', detail: t };
+    if (st === 'syncing') return { text: 'Saving…', cls: 'syncing', detail: 'Saving your progress…' };
+    if (st === 'error') return { text: 'Saved locally', cls: 'error', detail: 'Offline — saved on this device' };
+    const t = cfg.lastSyncAt ? `All progress saved · ${new Date(cfg.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'All progress saved';
+    return { text: 'Saved', cls: 'synced', detail: t };
   }
 
   function escapeHtml(s) {
@@ -57,8 +57,7 @@ window.TA_AUTH = (function () {
             <div class="account-menu-sync">${escapeHtml(sync.detail)}</div>
           </div>
         </div>
-        <button type="button" class="account-menu-item" id="am-sync" role="menuitem">☁ Sync Now</button>
-        <button type="button" class="account-menu-item" id="am-settings" role="menuitem">⚙ Cloud Settings &amp; Tables</button>
+        <button type="button" class="account-menu-item" id="am-scorecard" role="menuitem">🏆 Scorecard &amp; Journal</button>
         <div class="account-menu-sep"></div>
         <button type="button" class="account-menu-item danger" id="am-signout" role="menuitem">↩ Sign Out</button>
       </div>
@@ -69,26 +68,15 @@ window.TA_AUTH = (function () {
       menuOpen = !menuOpen;
       renderTopbarSlot();
     });
-    slot.querySelector('#am-sync').addEventListener('click', async () => {
+    slot.querySelector('#am-scorecard').addEventListener('click', () => {
       menuOpen = false;
       renderTopbarSlot();
-      try {
-        await TA_SUPABASE.pushState();
-        window.TA_TOAST('Synced all progress to Supabase!');
-      } catch (err) {
-        window.TA_TOAST(`Sync failed: ${err.message}`);
-      }
-      render();
-    });
-    slot.querySelector('#am-settings').addEventListener('click', () => {
-      menuOpen = false;
-      renderTopbarSlot();
-      if (navFn) navFn('scorecard', 'supabase');
+      if (navFn) navFn('scorecard');
     });
     slot.querySelector('#am-signout').addEventListener('click', () => {
       menuOpen = false;
       TA_SUPABASE.signOut();
-      window.TA_TOAST('Signed out. Local cache kept safe.');
+      window.TA_TOAST('Signed out.');
       render();
       if (refreshViewFn) refreshViewFn();
     });
@@ -124,7 +112,7 @@ window.TA_AUTH = (function () {
       </button>
     `;
     box.querySelector('#sidebar-profile-btn').addEventListener('click', () => {
-      if (navFn) navFn('scorecard', 'supabase');
+      if (navFn) navFn('scorecard');
     });
   }
 
@@ -261,7 +249,7 @@ window.TA_AUTH = (function () {
       if (mode === 'signup') {
         const res = await TA_SUPABASE.signUp(email, pass);
         if (res && res.access_token) {
-          window.TA_TOAST('Account created! Syncing your progress…');
+          window.TA_TOAST('Account created! Welcome aboard.');
           render();
           if (refreshViewFn) refreshViewFn();
           close();
@@ -270,7 +258,7 @@ window.TA_AUTH = (function () {
         }
       } else {
         await TA_SUPABASE.signIn(email, pass);
-        window.TA_TOAST('Signed in & synced with Supabase!');
+        window.TA_TOAST('Welcome back!');
         render();
         if (refreshViewFn) refreshViewFn();
         close();
