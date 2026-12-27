@@ -538,14 +538,38 @@
 
 .ai-input-bar {
   display: flex;
+  align-items: flex-end;
   gap: 8px;
   padding: 12px 14px;
   border-top: 1px solid var(--border);
   background: var(--surface);
 }
-.ai-input-bar input {
+.ai-input-bar input,
+.ai-input-bar textarea {
   flex: 1;
-  border-radius: 10px;
+  min-height: 42px;
+  max-height: 180px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--input-bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13.8px;
+  line-height: 1.48;
+  resize: none;
+  overflow-y: hidden;
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.ai-input-bar textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.ai-send-btn {
+  height: 42px;
+  padding: 0 18px;
+  flex-shrink: 0;
 }
 
 .sec-ai-tools {

@@ -250,6 +250,14 @@ window.TA_AI = (function () {
     }
   }
 
+  function resizeInput() {
+    if (!inputEl) return;
+    inputEl.style.height = 'auto';
+    const next = Math.min(180, Math.max(42, inputEl.scrollHeight));
+    inputEl.style.height = `${next}px`;
+    inputEl.style.overflowY = inputEl.scrollHeight > 180 ? 'auto' : 'hidden';
+  }
+
   function open(autoPrompt = null) {
     if (!drawerEl) init();
     drawerEl.classList.add('open');
@@ -257,6 +265,7 @@ window.TA_AI = (function () {
     document.body.style.overflow = 'hidden';
     checkStatus();
     renderMessages();
+    resizeInput();
     if (autoPrompt) send(autoPrompt);
     else setTimeout(() => inputEl && inputEl.focus(), 180);
   }
@@ -277,7 +286,7 @@ window.TA_AI = (function () {
     }));
     history.push({ role: 'user', content: clean });
     saveHistory();
-    if (inputEl) inputEl.value = '';
+    if (inputEl) { inputEl.value = ''; resizeInput(); }
     busy = true;
     renderMessages();
 
@@ -362,8 +371,8 @@ window.TA_AI = (function () {
       </div>
       <div id="ai-messages" class="ai-messages"></div>
       <form id="ai-form" class="ai-input-bar">
-        <input id="ai-input" type="text" placeholder="Ask anything — runs 5 agents + live diagram & web KB…" autocomplete="off" />
-        <button type="submit" class="btn btn-primary btn-sm">Ask</button>
+        <textarea id="ai-input" rows="1" placeholder="Ask anything — runs 5 agents + live diagram & web KB… (Shift+Enter for newline)" autocomplete="off"></textarea>
+        <button type="submit" class="btn btn-primary btn-sm ai-send-btn">Ask</button>
       </form>
     `;
     document.body.appendChild(drawerEl);
@@ -392,6 +401,14 @@ window.TA_AI = (function () {
     drawerEl.querySelector('#ai-form').addEventListener('submit', e => {
       e.preventDefault();
       send(inputEl.value);
+    });
+    // Auto-grow textarea smoothly up to 180px + Enter to send / Shift+Enter for newline
+    inputEl.addEventListener('input', resizeInput);
+    inputEl.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        send(inputEl.value);
+      }
     });
 
     document.addEventListener('keydown', e => {
