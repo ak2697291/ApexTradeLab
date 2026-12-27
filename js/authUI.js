@@ -177,9 +177,11 @@ window.TA_AUTH = (function () {
       themeBtn.textContent = t === 'dark' ? '☀' : '☾';
     }
     if (isSignedIn()) {
+      document.documentElement.classList.remove('auth-locked');
       document.body.classList.remove('auth-locked');
       g.classList.add('hidden');
     } else {
+      document.documentElement.classList.add('auth-locked');
       document.body.classList.add('auth-locked');
       setMode(mode);
       g.classList.remove('hidden');

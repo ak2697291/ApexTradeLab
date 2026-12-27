@@ -10,8 +10,10 @@ Apex TradeLab — Static Server + Parallel Agentic AI & Live Web Research Proxy
 - GET  /api/ai/status -> health & capability check.
 """
 import concurrent.futures
+import gzip
 import html
 import json
+import mimetypes
 import os
 import re
 import time
@@ -420,14 +422,44 @@ def run_coach_agent(question: str, mode: str, shared_ctx: str):
 
 
 class TradeLabHandler(SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(BASE_DIR), **kwargs)
 
+    def _is_versioned_asset(self) -> bool:
+        path_only, _, query = self.path.partition("?")
+        return ("v=" in query) and path_only.endswith((".js", ".css", ".svg", ".png", ".jpg", ".webp", ".woff2"))
+
     def end_headers(self):
-        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-        self.send_header("Pragma", "no-cache")
-        self.send_header("Expires", "0")
+        if self._is_versioned_asset():
+            # Versioned assets (?v=...) are safe to cache aggressively for instant reloads
+            self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        else:
+            # Always fetch fresh index.html and API responses
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Expires", "0")
         super().end_headers()
+
+    def _send_static_gzipped(self, file_path: Path):
+        data = file_path.read_bytes()
+        ctype, _ = mimetypes.guess_type(str(file_path))
+        ctype = ctype or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json", "image/svg+xml"):
+            ctype = f"{ctype}; charset=utf-8"
+        accept_enc = self.headers.get("Accept-Encoding", "")
+        use_gzip = "gzip" in accept_enc and len(data) > 512 and file_path.suffix in (".html", ".js", ".css", ".svg", ".json")
+        if use_gzip:
+            data = gzip.compress(data, compresslevel=6)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def _send_json(self, status: int, payload: dict):
         body = json.dumps(payload).encode("utf-8")
@@ -461,6 +493,14 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
         if any(p.startswith(".") for p in parts) or clean_path in ("/server.py", "/render.yaml", "/requirements.txt"):
             self._send_json(403, {"error": "Forbidden"})
             return
+        rel = "index.html" if clean_path in ("/", "") else clean_path.lstrip("/")
+        candidate = (BASE_DIR / rel).resolve()
+        if str(candidate).startswith(str(BASE_DIR.resolve())) and candidate.is_file():
+            try:
+                self._send_static_gzipped(candidate)
+                return
+            except Exception:
+                pass
         super().do_GET()
 
     def _handle_agent(self, req_data):

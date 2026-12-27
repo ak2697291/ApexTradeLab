@@ -14,8 +14,114 @@
   <link rel="stylesheet" href="css/creative.css?v=20261227f" />
   <link rel="stylesheet" href="css/auth.css?v=20261227g" />
   <link rel="stylesheet" href="css/responsive.css?v=20261227c" />
+  <style>
+    /* Critical anti-flash rules applied before JS downloads */
+    html.app-booting #app,
+    html.app-booting #mobile-bottom-nav,
+    html.app-booting .ai-fab,
+    html.auth-locked #app,
+    html.auth-locked #mobile-bottom-nav,
+    html.auth-locked .ai-fab { display: none !important; }
+
+    #boot-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 500;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: var(--bg, #080814);
+      background-image: var(--bg-mesh, none);
+      color: var(--text, #f6f8ff);
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    html.app-booting #boot-splash { display: flex; }
+    .boot-logo {
+      width: 54px;
+      height: 54px;
+      border-radius: 16px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 48%, #06b6d4 100%);
+      box-shadow: 0 12px 32px rgba(99, 102, 241, 0.42);
+      animation: bootPulse 1.3s ease-in-out infinite;
+    }
+    .boot-title {
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .boot-bar {
+      width: 150px;
+      height: 4px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: rgba(148, 163, 255, 0.18);
+    }
+    .boot-bar > span {
+      display: block;
+      width: 45%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #6366f1, #38e8ff, #10e59a);
+      animation: bootSlide 1.05s ease-in-out infinite;
+    }
+    @keyframes bootPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.06); }
+    }
+    @keyframes bootSlide {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(260%); }
+    }
+  </style>
+  <script>
+    (function () {
+      var root = document.documentElement;
+      root.classList.add('app-booting');
+      try {
+        var raw = localStorage.getItem('apex_tradelab_state_v2') || localStorage.getItem('apex_tradelab_state_v1');
+        if (raw) {
+          var st = JSON.parse(raw);
+          if (st && st.theme) root.setAttribute('data-theme', st.theme);
+        }
+        var sess = JSON.parse(localStorage.getItem('apex_tradelab_supabase_cfg_v1') || 'null');
+        if (!(sess && sess.accessToken && sess.user && sess.user.id)) {
+          root.classList.add('auth-locked');
+        }
+      } catch (e) {
+        root.classList.add('auth-locked');
+      }
+      // Failsafe: never leave splash stuck forever if a slow network script fails
+      window.__APEX_BOOT_TIMER = setTimeout(function () {
+        if (root.classList.contains('app-booting')) {
+          var t = document.querySelector('.boot-title');
+          var s = document.getElementById('boot-sub');
+          if (t) t.textContent = 'Still loading…';
+          if (s) s.innerHTML = 'Taking longer than expected. <button type="button" onclick="location.reload()" style="margin-left:6px;padding:4px 10px;border-radius:8px;border:none;background:#6366f1;color:#fff;font-weight:700;cursor:pointer">Reload</button>';
+        }
+      }, 9000);
+    })();
+  </script>
 </head>
 <body>
+  <div id="boot-splash" aria-live="polite" aria-label="Loading Apex TradeLab">
+    <div class="boot-logo" aria-hidden="true">
+      <svg viewBox="0 0 28 28" width="28" height="28" fill="none">
+        <rect x="3" y="13" width="5" height="10" rx="1.4" fill="#ff4d6d"/>
+        <line x1="5.5" y1="9" x2="5.5" y2="25" stroke="#ff4d6d" stroke-width="1.8" stroke-linecap="round"/>
+        <rect x="11.5" y="7" width="5" height="13" rx="1.4" fill="#10e59a"/>
+        <line x1="14" y1="3" x2="14" y2="23" stroke="#10e59a" stroke-width="1.8" stroke-linecap="round"/>
+        <rect x="20" y="4" width="5" height="9" rx="1.4" fill="#38e8ff"/>
+        <line x1="22.5" y1="2" x2="22.5" y2="17" stroke="#38e8ff" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div class="boot-title">Apex TradeLab</div>
+    <div class="boot-bar"><span></span></div>
+    <div id="boot-sub" style="font-size:12px;opacity:.68">Preparing your workspace…</div>
+  </div>
   <div id="app" class="app-shell">
     <!-- Sidebar Navigation -->
     <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
@@ -47,7 +153,7 @@
           <span class="sprint-dot"></span>
           <div>
             <div class="sprint-title">Dec 26 – Jan 3 Sprint</div>
-            <div id="sidebar-sprint-sub" class="sprint-sub">0 / 12 Exercises Done</div>
+            <div id="sidebar-sprint-sub" class="sprint-sub">Loading…</div>
           </div>
         </div>
       </div>
@@ -123,7 +229,7 @@
   <!-- Core Engines -->
   <script src="js/math.js?v=20261226d"></script>
   <script src="js/supabaseSync.js?v=20261227e"></script>
-  <script src="js/authUI.js?v=20261227g"></script>
+  <script src="js/authUI.js?v=20261227j"></script>
   <script src="js/store.js?v=20261227a"></script>
   <script src="js/visuals.js?v=20261226d"></script>
   <script src="js/lessonVisuals.js?v=20261226d"></script>
@@ -147,6 +253,6 @@
   <script src="js/playful.js?v=20261227a"></script>
   <script src="js/aiVisuals.js?v=20261227i"></script>
   <script src="js/aiMentor.js?v=20261227i"></script>
-  <script src="js/app.js?v=20261227f"></script>
+  <script src="js/app.js?v=20261227j"></script>
 </body>
 </html>

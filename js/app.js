@@ -258,29 +258,44 @@
   // Re-render sidebar metrics whenever progress updates
   TA_STORE.subscribe(renderSidebar);
 
-  // Global Sign In / Account Menu / Auth Modal
-  if (window.TA_AUTH && typeof TA_AUTH.init === 'function') {
-    TA_AUTH.init({
-      navigate,
-      refreshView: () => navigate(activeView, activeArg, true)
-    });
-  }
-
-  // Boot background persistence & catalog loader
-  if (window.TA_SUPABASE && typeof TA_SUPABASE.init === 'function') TA_SUPABASE.init();
-  if (window.TA_AI) TA_AI.init();
-  window.addEventListener('hashchange', () => {
-    const r = parseRouteHash();
-    if (r && (r.viewId !== activeView || r.arg !== activeArg)) {
-      navigate(r.viewId, r.arg, true);
+  // Global Sign In / Account Menu / Auth Modal + safe boot wrapper
+  try {
+    if (window.TA_AUTH && typeof TA_AUTH.init === 'function') {
+      TA_AUTH.init({
+        navigate,
+        refreshView: () => navigate(activeView, activeArg, true)
+      });
     }
-  });
-  let bootRoute = parseRouteHash();
-  if (!bootRoute) {
-    try {
-      const saved = JSON.parse(localStorage.getItem(ROUTE_KEY) || 'null');
-      if (saved && TA_VIEWS[saved.viewId]) bootRoute = saved;
-    } catch { /* ignore */ }
+
+    // Boot background persistence & catalog loader
+    if (window.TA_SUPABASE && typeof TA_SUPABASE.init === 'function') TA_SUPABASE.init();
+    if (window.TA_AI) TA_AI.init();
+    window.addEventListener('hashchange', () => {
+      const r = parseRouteHash();
+      if (r && (r.viewId !== activeView || r.arg !== activeArg)) {
+        navigate(r.viewId, r.arg, true);
+      }
+    });
+    let bootRoute = parseRouteHash();
+    if (!bootRoute) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(ROUTE_KEY) || 'null');
+        if (saved && TA_VIEWS[saved.viewId]) bootRoute = saved;
+      } catch { /* ignore */ }
+    }
+    navigate(bootRoute ? bootRoute.viewId : 'dashboard', bootRoute ? bootRoute.arg : null);
+  } catch (err) {
+    console.error('Apex TradeLab boot error:', err);
+    const vc = document.getElementById('view-container');
+    if (vc) {
+      vc.innerHTML = `<div class="card" style="max-width:480px;margin:60px auto;text-align:center">
+        <h2 style="margin-top:0">Couldn't finish loading</h2>
+        <p class="small muted">Please reload the page to try again.</p>
+        <button type="button" class="btn btn-primary btn-sm" onclick="location.reload()">Reload Page</button>
+      </div>`;
+    }
+  } finally {
+    if (window.__APEX_BOOT_TIMER) clearTimeout(window.__APEX_BOOT_TIMER);
+    document.documentElement.classList.remove('app-booting');
   }
-  navigate(bootRoute ? bootRoute.viewId : 'dashboard', bootRoute ? bootRoute.arg : null);
 })();
