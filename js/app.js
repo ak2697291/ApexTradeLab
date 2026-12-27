@@ -270,7 +270,15 @@
 
   // Cloud Sync pill click → jump straight to Scorecard Supabase tab
   const cloudPill = document.getElementById('cloud-sync-pill');
-  if (cloudPill) cloudPill.addEventListener('click', () => navigate('scorecard'));
+  if (cloudPill) cloudPill.addEventListener('click', () => navigate('scorecard', 'supabase'));
+
+  // Global Sign In / Account Menu / Auth Modal
+  if (window.TA_AUTH && typeof TA_AUTH.init === 'function') {
+    TA_AUTH.init({
+      navigate,
+      refreshView: () => navigate(activeView, activeArg, true)
+    });
+  }
 
   // Boot: restore exact screen from URL hash or localStorage + init Supabase cloud sync
   if (window.TA_SUPABASE && typeof TA_SUPABASE.init === 'function') TA_SUPABASE.init();

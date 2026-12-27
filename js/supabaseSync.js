@@ -36,23 +36,28 @@ window.TA_SUPABASE = (function () {
 
   function updateStatusPill() {
     const pill = document.getElementById('cloud-sync-pill');
-    if (!pill) return;
-    if (!isSignedIn()) {
-      pill.textContent = '☁ Local';
-      pill.className = 'badge xs mono cloud-pill';
-      pill.title = 'Sign in on Scorecard → Supabase to enable automatic cloud sync';
-    } else if (syncState === 'syncing') {
-      pill.textContent = '☁ Syncing…';
-      pill.className = 'badge badge-accent xs mono cloud-pill';
-    } else if (syncState === 'error') {
-      pill.textContent = '☁ Offline';
-      pill.className = 'badge badge-amber xs mono cloud-pill';
-    } else {
-      pill.textContent = '☁ Synced';
-      pill.className = 'badge badge-bull xs mono cloud-pill';
-      pill.title = cfg.lastSyncAt ? `Last synced: ${new Date(cfg.lastSyncAt).toLocaleString()}` : 'Connected to Supabase';
+    if (pill) {
+      if (!isSignedIn()) {
+        pill.classList.add('hidden');
+      } else {
+        pill.classList.remove('hidden');
+        if (syncState === 'syncing') {
+          pill.textContent = '☁ Syncing…';
+          pill.className = 'badge badge-accent xs mono cloud-pill';
+        } else if (syncState === 'error') {
+          pill.textContent = '☁ Offline';
+          pill.className = 'badge badge-amber xs mono cloud-pill';
+        } else {
+          pill.textContent = '☁ Synced';
+          pill.className = 'badge badge-bull xs mono cloud-pill';
+          pill.title = cfg.lastSyncAt ? `Last synced: ${new Date(cfg.lastSyncAt).toLocaleString()}` : 'Connected to Supabase';
+        }
+      }
     }
+    if (window.TA_AUTH && typeof TA_AUTH.render === 'function') TA_AUTH.render();
   }
+
+  function getSyncState() { return syncState; }
 
   function setCredentials(url, anonKey) {
     cfg.url = (url || DEFAULT_URL).trim().replace(/\/+$/, '');
@@ -419,7 +424,7 @@ window.TA_SUPABASE = (function () {
   }
 
   return {
-    getCfg, isSignedIn, setCredentials, signUp, signIn, signOut,
+    getCfg, isSignedIn, getSyncState, setCredentials, signUp, signIn, signOut,
     testConnection, pushState, pullState, scheduleAutoPush,
     hydrateCatalogIfAvailable, updateStatusPill, init
   };

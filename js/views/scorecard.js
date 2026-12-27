@@ -1,6 +1,7 @@
 window.TA_VIEWS = window.TA_VIEWS || {};
-window.TA_VIEWS.scorecard = function (el, nav) {
-  let activeTab = 'overview';
+window.TA_VIEWS.scorecard = function (el, nav, initialTab) {
+  const validTabs = ['overview', 'history', 'journal', 'policy', 'supabase'];
+  let activeTab = validTabs.includes(initialTab) ? initialTab : 'overview';
 
   const render = () => {
     const state = TA_STORE.get();
