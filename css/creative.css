@@ -19,26 +19,6 @@ body {
   padding-bottom: 112px;
 }
 
-/* 2. Slim Rainbow Reading Progress Bar attached to topbar */
-.reading-progress-track {
-  position: fixed;
-  top: calc(var(--topbar-h) - 3px);
-  left: 0;
-  right: 0;
-  height: 3px;
-  z-index: 40;
-  background: transparent;
-  pointer-events: none;
-}
-.reading-progress-fill {
-  height: 100%;
-  width: 0%;
-  background: linear-gradient(90deg, #6366f1 0%, #38e8ff 38%, #10e59a 70%, #fbbf24 100%);
-  border-radius: 0 999px 999px 0;
-  transition: width 0.08s linear;
-  box-shadow: 0 0 10px rgba(56, 232, 255, 0.45);
-}
-
 /* 3. Playful colorful numbered section headers inside Theory Modules */
 .theory-section-block {
   position: relative;

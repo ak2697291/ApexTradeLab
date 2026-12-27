@@ -258,16 +258,6 @@
   // Re-render sidebar metrics whenever progress updates
   TA_STORE.subscribe(renderSidebar);
 
-  // Live rainbow reading progress bar on scroll
-  const progFill = document.getElementById('reading-progress-fill');
-  window.addEventListener('scroll', () => {
-    if (!progFill) return;
-    const h = document.documentElement;
-    const max = Math.max(1, h.scrollHeight - h.clientHeight);
-    const pct = Math.min(100, Math.max(0, (window.scrollY / max) * 100));
-    progFill.style.width = `${pct}%`;
-  }, { passive: true });
-
   // Global Sign In / Account Menu / Auth Modal
   if (window.TA_AUTH && typeof TA_AUTH.init === 'function') {
     TA_AUTH.init({
