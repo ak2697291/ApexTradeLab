@@ -74,20 +74,44 @@ create table if not exists public.tl_academy_snapshots (
   updated_at timestamptz not null default now()
 );
 
+-- 7. Arcade Stats, Streak & Unlocked Badges
+create table if not exists public.tl_arcade_stats (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  streak_count integer not null default 1,
+  streak_last_date date not null default current_date,
+  arcade_xp integer not null default 0,
+  games_played integer not null default 0,
+  best_score integer not null default 0,
+  best_combo integer not null default 0,
+  unlocked_badges jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+-- 8. Apex AI Mentor Chat History
+create table if not exists public.tl_ai_conversations (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  messages jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
 -- Explicit Data API Role Grants (no anon access to private trading data)
 revoke all on table public.tl_profiles, public.tl_learning_progress, public.tl_quiz_attempts,
-  public.tl_risk_policies, public.tl_trade_journal, public.tl_academy_snapshots from anon;
+  public.tl_risk_policies, public.tl_trade_journal, public.tl_academy_snapshots,
+  public.tl_arcade_stats, public.tl_ai_conversations from anon;
 grant select, insert, update, delete on table public.tl_profiles, public.tl_learning_progress,
-  public.tl_quiz_attempts, public.tl_risk_policies, public.tl_trade_journal, public.tl_academy_snapshots
+  public.tl_quiz_attempts, public.tl_risk_policies, public.tl_trade_journal, public.tl_academy_snapshots,
+  public.tl_arcade_stats, public.tl_ai_conversations
   to authenticated;
 
--- Enable Row-Level Security (RLS) on every table
+-- Enable Row-Level Security (RLS) on every private table
 alter table public.tl_profiles enable row level security;
 alter table public.tl_learning_progress enable row level security;
 alter table public.tl_quiz_attempts enable row level security;
 alter table public.tl_risk_policies enable row level security;
 alter table public.tl_trade_journal enable row level security;
 alter table public.tl_academy_snapshots enable row level security;
+alter table public.tl_arcade_stats enable row level security;
+alter table public.tl_ai_conversations enable row level security;
 
 -- Owner-only Policies using `TO authenticated` + `(select auth.uid())` initplan pattern
 do $$
@@ -100,7 +124,9 @@ begin
     'tl_quiz_attempts',
     'tl_risk_policies',
     'tl_trade_journal',
-    'tl_academy_snapshots'
+    'tl_academy_snapshots',
+    'tl_arcade_stats',
+    'tl_ai_conversations'
   ] loop
     execute format('drop policy if exists %I on public.%I', tbl || '_select_own', tbl);
     execute format('drop policy if exists %I on public.%I', tbl || '_insert_own', tbl);
@@ -122,6 +148,119 @@ begin
     execute format(
       'create policy %I on public.%I for delete to authenticated using ((select auth.uid()) = user_id)',
       tbl || '_delete_own', tbl
+    );
+  end loop;
+end $$;
+
+-- ============================================================================
+-- Public Read-Only Content Catalog Tables (seeded via supabase/seed_content.sql)
+-- ============================================================================
+
+create table if not exists public.tl_modules (
+  id text primary key,
+  sort_order integer not null,
+  code text not null,
+  title text not null,
+  level text not null,
+  duration text not null,
+  icon text not null,
+  summary text not null,
+  sources jsonb not null default '[]'::jsonb,
+  quick_checks jsonb not null default '[]'::jsonb,
+  sections jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.tl_real_examples (
+  key text primary key,
+  module_id text not null,
+  section_index integer not null,
+  tag text not null,
+  title text not null,
+  story text not null,
+  lesson text not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.tl_patterns (
+  id text primary key,
+  kind text not null,
+  name text not null,
+  payload jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.tl_strategies (
+  id text primary key,
+  name text not null,
+  category text not null,
+  payload jsonb not null,
+  guide jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.tl_option_presets (
+  id text primary key,
+  name text not null,
+  bias text not null,
+  payload jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.tl_exercises (
+  id text primary key,
+  sort_order integer not null,
+  day_label text not null,
+  phase text not null,
+  module_id text not null,
+  title text not null,
+  duration text not null,
+  objectives jsonb not null default '[]'::jsonb,
+  steps jsonb not null default '[]'::jsonb,
+  quiz jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.tl_books (
+  id text primary key,
+  sort_order integer,
+  is_beginner_track boolean not null default false,
+  category text not null,
+  title text not null,
+  author text not null,
+  payload jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.tl_trading_types (
+  id text primary key,
+  name text not null,
+  payload jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+-- Public read-only access (writes revoked from anon & authenticated)
+do $$
+declare
+  tbl text;
+begin
+  foreach tbl in array array[
+    'tl_modules',
+    'tl_real_examples',
+    'tl_patterns',
+    'tl_strategies',
+    'tl_option_presets',
+    'tl_exercises',
+    'tl_books',
+    'tl_trading_types'
+  ] loop
+    execute format('revoke all on table public.%I from anon, authenticated', tbl);
+    execute format('grant select on table public.%I to anon, authenticated', tbl);
+    execute format('alter table public.%I enable row level security', tbl);
+    execute format('drop policy if exists %I on public.%I', tbl || '_public_read', tbl);
+    execute format(
+      'create policy %I on public.%I for select to anon, authenticated using (true)',
+      tbl || '_public_read', tbl
     );
   end loop;
 end $$;

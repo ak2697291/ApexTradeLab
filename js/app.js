@@ -268,7 +268,12 @@
     progFill.style.width = `${pct}%`;
   }, { passive: true });
 
-  // Boot: restore exact screen from URL hash or localStorage
+  // Cloud Sync pill click → jump straight to Scorecard Supabase tab
+  const cloudPill = document.getElementById('cloud-sync-pill');
+  if (cloudPill) cloudPill.addEventListener('click', () => navigate('scorecard'));
+
+  // Boot: restore exact screen from URL hash or localStorage + init Supabase cloud sync
+  if (window.TA_SUPABASE && typeof TA_SUPABASE.init === 'function') TA_SUPABASE.init();
   if (window.TA_AI) TA_AI.init();
   window.addEventListener('hashchange', () => {
     const r = parseRouteHash();

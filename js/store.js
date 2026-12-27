@@ -39,6 +39,9 @@ window.TA_STORE = (function () {
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* ignore quota */ }
     listeners.forEach(fn => fn(state));
+    if (window.TA_SUPABASE && typeof TA_SUPABASE.scheduleAutoPush === 'function') {
+      TA_SUPABASE.scheduleAutoPush();
+    }
   }
 
   function get() { return state; }

@@ -287,19 +287,19 @@ window.TA_VIEWS.scorecard = function (el, nav) {
               </div>
             `}
             <div id="sb-status" class="callout callout-tip" style="margin-top:14px;margin-bottom:0">
-              <strong>Live Schema Ready ✓</strong>
-              Connected to <code>SystemDesignProject (rudjdpnltcenvipuqerf)</code>. All 6 namespaced tables (<code>tl_*</code>) are migrated with owner-only RLS. Sign in below and click <strong>Push Local → Supabase</strong> to sync!
+              <strong>Live Schema + Auto-Sync Ready ✓</strong>
+              Connected to <code>SystemDesignProject (rudjdpnltcenvipuqerf)</code>. All <strong>16 namespaced tables</strong> (8 private owner-only RLS + 8 public read-only content catalog) are live. Sign in once and every lesson, quiz, Arcade score, streak, badge, risk policy, journal trade &amp; AI chat auto-syncs silently in the background!
             </div>
           </div>
 
           <div class="card">
-            <h3 class="section-title">Live Infrastructure Status</h3>
-            <ul class="small muted" style="padding-left:18px;margin:0">
-              <li style="margin-bottom:6px"><strong>Project:</strong> <code>SystemDesignProject</code> (<code>ap-northeast-2</code>, Postgres 17.12)</li>
-              <li style="margin-bottom:6px"><strong>Tables created (namespaced):</strong> <code>tl_profiles</code>, <code>tl_learning_progress</code>, <code>tl_quiz_attempts</code>, <code>tl_risk_policies</code>, <code>tl_trade_journal</code>, <code>tl_academy_snapshots</code>.</li>
-              <li style="margin-bottom:6px"><strong>Existing tables untouched:</strong> <code>profiles</code>, <code>study_topics</code>, <code>problems</code>, <code>ef_*</code>, etc.</li>
-              <li style="margin-bottom:6px"><strong>Security:</strong> Modern Publishable Key pre-loaded; <code>anon</code> role revoked; owner-only RLS enabled with <code>TO authenticated</code> + <code>(select auth.uid())</code>.</li>
-            </ul>
+            <h3 class="section-title">Live Supabase Architecture (16 Tables)</h3>
+            <div class="xs muted stack" style="gap:6px">
+              <div><strong class="text-bull">Private User Data (Owner-Only RLS):</strong><br/><code>tl_profiles</code> · <code>tl_learning_progress</code> · <code>tl_quiz_attempts</code> · <code>tl_risk_policies</code> · <code>tl_trade_journal</code> · <code>tl_arcade_stats</code> · <code>tl_ai_conversations</code> · <code>tl_academy_snapshots</code></div>
+              <div><strong class="text-accent">Public Content Catalog (Read-Only):</strong><br/><code>tl_modules</code> · <code>tl_real_examples</code> · <code>tl_patterns</code> · <code>tl_strategies</code> · <code>tl_option_presets</code> · <code>tl_exercises</code> · <code>tl_books</code> · <code>tl_trading_types</code></div>
+              <div><strong>Seed File:</strong> <code>supabase/seed_content.sql</code> (re-generated via <code>node scripts/gen_seed.js</code>)</div>
+              <div><strong>Security:</strong> Modern Publishable Key; <code>anon</code> revoked on all private tables; zero client write access on catalog tables.</div>
+            </div>
           </div>
         </div>
       `;

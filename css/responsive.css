@@ -120,7 +120,8 @@ html, body {
 
   .bc-section,
   .bc-sep,
-  #sound-toggle {
+  #sound-toggle,
+  #cloud-sync-pill {
     display: none !important;
   }
   .bc-title {

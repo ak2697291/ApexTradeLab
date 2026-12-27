@@ -9,6 +9,9 @@ window.TA_AI = (function () {
 
   function saveHistory() {
     try { localStorage.setItem(HIST_KEY, JSON.stringify(history.slice(-24))); } catch { /* ignore */ }
+    if (window.TA_SUPABASE && typeof TA_SUPABASE.scheduleAutoPush === 'function') {
+      TA_SUPABASE.scheduleAutoPush();
+    }
   }
 
   function escapeHTML(s) {

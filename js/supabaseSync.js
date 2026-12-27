@@ -1,13 +1,21 @@
-// Zero-Dependency Supabase Auth + PostgREST Cloud Sync Adapter
-// Targets namespaced `tl_*` tables in project `rudjdpnltcenvipuqerf` (SystemDesignProject).
-// Works alongside localStorage so Apex TradeLab remains 100% offline-first.
+// Zero-Dependency Supabase Auth + Full Automatic Cloud Sync Adapter
+// Stores EVERYTHING in namespaced `tl_*` tables on `rudjdpnltcenvipuqerf` (SystemDesignProject):
+// - Private user data (owner-only RLS): tl_profiles, tl_learning_progress, tl_quiz_attempts,
+//   tl_risk_policies, tl_trade_journal, tl_arcade_stats, tl_ai_conversations, tl_academy_snapshots
+// - Public read-only content catalog: tl_modules, tl_real_examples, tl_patterns, tl_strategies,
+//   tl_option_presets, tl_exercises, tl_books, tl_trading_types
 window.TA_SUPABASE = (function () {
   const CFG_KEY = 'apex_tradelab_supabase_cfg_v1';
   const DEFAULT_URL = 'https://rudjdpnltcenvipuqerf.supabase.co';
   const DEFAULT_PUBLISHABLE_KEY = 'sb_publishable_2XQbGiSW2aQmFqGmTEs60Q_95W_7r5s';
+  const AI_HIST_KEY = 'apex_tradelab_ai_history_v1';
+
+  let syncState = 'idle'; // 'idle' | 'syncing' | 'synced' | 'error'
+  let autoPushTimer = null;
+  let pulling = false;
 
   function loadCfg() {
-    const base = { url: DEFAULT_URL, anonKey: DEFAULT_PUBLISHABLE_KEY, accessToken: '', user: null, lastSyncAt: null };
+    const base = { url: DEFAULT_URL, anonKey: DEFAULT_PUBLISHABLE_KEY, accessToken: '', refreshToken: '', user: null, lastSyncAt: null, autoSync: true };
     try {
       const raw = localStorage.getItem(CFG_KEY);
       if (!raw) return base;
@@ -16,9 +24,7 @@ window.TA_SUPABASE = (function () {
         url: parsed.url || DEFAULT_URL,
         anonKey: parsed.anonKey || DEFAULT_PUBLISHABLE_KEY
       });
-    } catch {
-      return base;
-    }
+    } catch { return base; }
   }
 
   let cfg = loadCfg();
@@ -26,32 +32,82 @@ window.TA_SUPABASE = (function () {
     try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch { /* ignore */ }
   }
   function getCfg() { return cfg; }
+  function isSignedIn() { return !!(cfg.accessToken && cfg.user && cfg.user.id); }
+
+  function updateStatusPill() {
+    const pill = document.getElementById('cloud-sync-pill');
+    if (!pill) return;
+    if (!isSignedIn()) {
+      pill.textContent = '☁ Local';
+      pill.className = 'badge xs mono cloud-pill';
+      pill.title = 'Sign in on Scorecard → Supabase to enable automatic cloud sync';
+    } else if (syncState === 'syncing') {
+      pill.textContent = '☁ Syncing…';
+      pill.className = 'badge badge-accent xs mono cloud-pill';
+    } else if (syncState === 'error') {
+      pill.textContent = '☁ Offline';
+      pill.className = 'badge badge-amber xs mono cloud-pill';
+    } else {
+      pill.textContent = '☁ Synced';
+      pill.className = 'badge badge-bull xs mono cloud-pill';
+      pill.title = cfg.lastSyncAt ? `Last synced: ${new Date(cfg.lastSyncAt).toLocaleString()}` : 'Connected to Supabase';
+    }
+  }
+
   function setCredentials(url, anonKey) {
     cfg.url = (url || DEFAULT_URL).trim().replace(/\/+$/, '');
     cfg.anonKey = (anonKey || DEFAULT_PUBLISHABLE_KEY).trim();
     saveCfg();
+    updateStatusPill();
   }
+
   function signOut() {
     cfg.accessToken = '';
+    cfg.refreshToken = '';
     cfg.user = null;
+    syncState = 'idle';
     saveCfg();
+    updateStatusPill();
   }
 
   function headers(authToken) {
-    const h = {
-      'Content-Type': 'application/json',
-      'apikey': cfg.anonKey
-    };
+    const h = { 'Content-Type': 'application/json', 'apikey': cfg.anonKey };
     if (authToken) h['Authorization'] = `Bearer ${authToken}`;
     return h;
   }
 
-  async function req(path, opts = {}) {
+  async function tryRefreshSession() {
+    if (!cfg.refreshToken) return false;
+    try {
+      const res = await fetch(`${cfg.url}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: headers(''),
+        body: JSON.stringify({ refresh_token: cfg.refreshToken })
+      });
+      if (!res.ok) return false;
+      const d = await res.json();
+      if (d && d.access_token) {
+        cfg.accessToken = d.access_token;
+        if (d.refresh_token) cfg.refreshToken = d.refresh_token;
+        if (d.user) cfg.user = d.user;
+        saveCfg();
+        return true;
+      }
+      return false;
+    } catch { return false; }
+  }
+
+  async function req(path, opts = {}, retryAuth = true) {
     if (!cfg.url || !cfg.anonKey) throw new Error('Enter your Supabase Project URL and Publishable Key first.');
+    const token = opts.token !== undefined ? opts.token : cfg.accessToken;
     const res = await fetch(`${cfg.url}${path}`, {
       ...opts,
-      headers: Object.assign(headers(opts.token ?? cfg.accessToken), opts.headers || {})
+      headers: Object.assign(headers(token), opts.headers || {})
     });
+    if (res.status === 401 && retryAuth && opts.token === undefined && cfg.refreshToken) {
+      const ok = await tryRefreshSession();
+      if (ok) return req(path, opts, false);
+    }
     const text = await res.text();
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { data = text; }
@@ -69,8 +125,12 @@ window.TA_SUPABASE = (function () {
     });
     if (data && data.access_token) {
       cfg.accessToken = data.access_token;
+      cfg.refreshToken = data.refresh_token || '';
       cfg.user = data.user || { email };
       saveCfg();
+      updateStatusPill();
+      // Immediately push initial local state to the brand-new cloud account
+      pushState().catch(() => {});
     }
     return data;
   }
@@ -81,8 +141,16 @@ window.TA_SUPABASE = (function () {
       body: JSON.stringify({ email, password })
     });
     cfg.accessToken = data.access_token;
+    cfg.refreshToken = data.refresh_token || '';
     cfg.user = data.user || { email };
     saveCfg();
+    updateStatusPill();
+    // Auto-pull existing cloud progress (or push local if account is brand new)
+    try {
+      await pullState();
+    } catch {
+      await pushState().catch(() => {});
+    }
     return data;
   }
 
@@ -91,131 +159,268 @@ window.TA_SUPABASE = (function () {
     const res = await fetch(`${cfg.url}/rest/v1/tl_academy_snapshots?select=updated_at&limit=1`, {
       headers: headers(cfg.accessToken || '')
     });
-    if (res.status === 404) throw new Error('Connected, but `tl_*` tables were not found in schema cache.');
+    if (res.status === 404) throw new Error('Connected, but `tl_*` tables were not found.');
     if (!res.ok && res.status !== 401 && res.status !== 403) throw new Error(`HTTP ${res.status}`);
-    // 401/403 before sign-in confirms RLS + anon REVOKE are properly protecting private data!
     return { ok: true, status: res.status, protectedByRLS: res.status === 401 || res.status === 403 };
   }
 
+  // Push EVERY piece of user progress, arcade, risk policy, journal & AI chat history
   async function pushState() {
-    if (!cfg.accessToken || !cfg.user?.id) throw new Error('Sign in with your Supabase Auth account first.');
-    const userId = cfg.user.id;
-    const state = TA_STORE.get();
-    const summary = TA_STORE.getSummary();
+    if (!isSignedIn()) throw new Error('Sign in with your Supabase Auth account first.');
+    syncState = 'syncing';
+    updateStatusPill();
+    try {
+      const userId = cfg.user.id;
+      const state = TA_STORE.get();
+      const summary = TA_STORE.getSummary();
+      const badges = window.TA_PLAYFUL ? TA_PLAYFUL.getBadges(state, summary).filter(b => b.unlocked).map(b => b.id) : [];
+      let aiMessages = [];
+      try { aiMessages = JSON.parse(localStorage.getItem(AI_HIST_KEY) || '[]').slice(-30); } catch { aiMessages = []; }
 
-    // 1. Upsert full snapshot backup
-    await req('/rest/v1/tl_academy_snapshots', {
-      method: 'POST',
-      headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify({ user_id: userId, state_json: state, updated_at: new Date().toISOString() })
-    });
-
-    // 2. Upsert profile
-    await req('/rest/v1/tl_profiles', {
-      method: 'POST',
-      headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify({
-        user_id: userId,
-        display_name: cfg.user.email || 'Trader',
-        theme: state.theme || 'dark',
-        total_xp: summary.totalXP,
-        rank_label: summary.rank,
-        updated_at: new Date().toISOString()
-      })
-    });
-
-    // 3. Upsert risk policy
-    const rp = state.riskPolicy;
-    await req('/rest/v1/tl_risk_policies', {
-      method: 'POST',
-      headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify({
-        user_id: userId,
-        account_size: rp.account,
-        max_risk_pct: rp.maxRiskPct,
-        max_portfolio_heat: rp.maxPortfolioHeat,
-        daily_kill_r: rp.dailyKillR,
-        monthly_pause_pct: rp.monthlyPausePct,
-        updated_at: new Date().toISOString()
-      })
-    });
-
-    // 4. Sync learning_progress items (lessons, books, steps)
-    const progRows = [];
-    Object.keys(state.completedLessons || {}).forEach(id => {
-      if (state.completedLessons[id]) progRows.push({ user_id: userId, item_type: 'lesson', item_id: id });
-    });
-    Object.keys(state.booksRead || {}).forEach(id => {
-      if (state.booksRead[id]) progRows.push({ user_id: userId, item_type: 'book', item_id: id });
-    });
-    Object.keys(state.completedSteps || {}).forEach(id => {
-      if (state.completedSteps[id]) progRows.push({ user_id: userId, item_type: 'step', item_id: id });
-    });
-    if (progRows.length) {
-      await req('/rest/v1/tl_learning_progress', {
+      // 1. Full snapshot backup (single-request fast restore across devices)
+      await req('/rest/v1/tl_academy_snapshots', {
         method: 'POST',
         headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify(progRows)
+        body: JSON.stringify({ user_id: userId, state_json: state, updated_at: new Date().toISOString() })
       });
-    }
 
-    // 5. Upsert trade journal rows by (user_id, client_id)
-    if ((state.journal || []).length) {
-      const jRows = state.journal.map(tr => ({
-        user_id: userId,
-        client_id: tr.id,
-        trade_date: tr.date,
-        ticker: tr.ticker,
-        setup: tr.setup,
-        direction: tr.dir,
-        risk_amt: tr.riskAmt || 0,
-        pnl_amt: tr.pnlAmt || (tr.rMult * (tr.riskAmt || 0)),
-        r_mult: tr.rMult || 0,
-        rule_followed: !!tr.followed,
-        note: tr.note || ''
-      }));
-      await req('/rest/v1/tl_trade_journal?on_conflict=user_id,client_id', {
+      // 2. Profile
+      await req('/rest/v1/tl_profiles', {
         method: 'POST',
         headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-        body: JSON.stringify(jRows)
-      });
-    }
-
-    // 6. Insert latest best quiz summaries if any (append-only log)
-    const quizRows = [];
-    Object.entries(state.quizResults || {}).forEach(([exId, qr]) => {
-      if (qr && qr.total > 0) {
-        quizRows.push({
+        body: JSON.stringify({
           user_id: userId,
-          exercise_id: exId,
-          score: qr.bestScore,
-          total: qr.total,
-          pct: qr.bestPct
+          display_name: cfg.user.email || 'Trader',
+          theme: state.theme || 'dark',
+          total_xp: summary.totalXP,
+          rank_label: summary.rank,
+          updated_at: new Date().toISOString()
+        })
+      });
+
+      // 3. Arcade stats, daily streak & unlocked badges
+      await req('/rest/v1/tl_arcade_stats', {
+        method: 'POST',
+        headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({
+          user_id: userId,
+          streak_count: state.streak?.count || 1,
+          streak_last_date: state.streak?.lastDate || new Date().toISOString().slice(0, 10),
+          arcade_xp: state.arcade?.xp || 0,
+          games_played: state.arcade?.played || 0,
+          best_score: state.arcade?.bestScore || 0,
+          best_combo: state.arcade?.bestCombo || 0,
+          unlocked_badges: badges,
+          updated_at: new Date().toISOString()
+        })
+      });
+
+      // 4. Risk circuit-breaker policy
+      const rp = state.riskPolicy;
+      await req('/rest/v1/tl_risk_policies', {
+        method: 'POST',
+        headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify({
+          user_id: userId,
+          account_size: rp.account,
+          max_risk_pct: rp.maxRiskPct,
+          max_portfolio_heat: rp.maxPortfolioHeat,
+          daily_kill_r: rp.dailyKillR,
+          monthly_pause_pct: rp.monthlyPausePct,
+          updated_at: new Date().toISOString()
+        })
+      });
+
+      // 5. Learning progress rows (modules, books, exercise steps)
+      const progRows = [];
+      Object.keys(state.completedLessons || {}).forEach(id => { if (state.completedLessons[id]) progRows.push({ user_id: userId, item_type: 'lesson', item_id: id }); });
+      Object.keys(state.booksRead || {}).forEach(id => { if (state.booksRead[id]) progRows.push({ user_id: userId, item_type: 'book', item_id: id }); });
+      Object.keys(state.completedSteps || {}).forEach(id => { if (state.completedSteps[id]) progRows.push({ user_id: userId, item_type: 'step', item_id: id }); });
+      if (progRows.length) {
+        await req('/rest/v1/tl_learning_progress', {
+          method: 'POST',
+          headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify(progRows)
         });
       }
-    });
-    if (quizRows.length) {
-      await req('/rest/v1/tl_quiz_attempts', {
-        method: 'POST',
-        headers: { 'Prefer': 'return=minimal' },
-        body: JSON.stringify(quizRows)
-      });
-    }
 
-    cfg.lastSyncAt = new Date().toISOString();
-    saveCfg();
-    return { pushedAt: cfg.lastSyncAt, progressRows: progRows.length, journalRows: (state.journal || []).length, quizRows: quizRows.length };
+      // 6. Trade journal rows (deduped on user_id + client_id)
+      if ((state.journal || []).length) {
+        const jRows = state.journal.map(tr => ({
+          user_id: userId,
+          client_id: tr.id,
+          trade_date: tr.date,
+          ticker: tr.ticker,
+          setup: tr.setup,
+          direction: tr.dir,
+          risk_amt: tr.riskAmt || 0,
+          pnl_amt: tr.pnlAmt || (tr.rMult * (tr.riskAmt || 0)),
+          r_mult: tr.rMult || 0,
+          rule_followed: !!tr.followed,
+          note: tr.note || ''
+        }));
+        await req('/rest/v1/tl_trade_journal?on_conflict=user_id,client_id', {
+          method: 'POST',
+          headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify(jRows)
+        });
+      }
+
+      // 7. Quiz best results log
+      const quizRows = Object.entries(state.quizResults || {})
+        .filter(([, qr]) => qr && qr.total > 0)
+        .map(([exId, qr]) => ({ user_id: userId, exercise_id: exId, score: qr.bestScore, total: qr.total, pct: qr.bestPct }));
+      if (quizRows.length) {
+        await req('/rest/v1/tl_quiz_attempts', {
+          method: 'POST',
+          headers: { 'Prefer': 'return=minimal' },
+          body: JSON.stringify(quizRows)
+        });
+      }
+
+      // 8. AI Mentor chat history
+      if (aiMessages.length) {
+        await req('/rest/v1/tl_ai_conversations', {
+          method: 'POST',
+          headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify({ user_id: userId, messages: aiMessages, updated_at: new Date().toISOString() })
+        });
+      }
+
+      cfg.lastSyncAt = new Date().toISOString();
+      syncState = 'synced';
+      saveCfg();
+      updateStatusPill();
+      return { pushedAt: cfg.lastSyncAt, progressRows: progRows.length, journalRows: (state.journal || []).length, quizRows: quizRows.length, aiMsgs: aiMessages.length };
+    } catch (err) {
+      syncState = 'error';
+      updateStatusPill();
+      throw err;
+    }
   }
 
   async function pullState() {
-    if (!cfg.accessToken || !cfg.user?.id) throw new Error('Sign in with your Supabase Auth account first.');
-    const rows = await req(`/rest/v1/tl_academy_snapshots?user_id=eq.${encodeURIComponent(cfg.user.id)}&select=state_json,updated_at&limit=1`);
-    if (!rows || !rows.length) throw new Error('No cloud snapshot found yet — click "Push Local → Cloud" first.');
-    TA_STORE.importJSON(JSON.stringify(rows[0].state_json));
-    cfg.lastSyncAt = rows[0].updated_at;
-    saveCfg();
-    return { pulledAt: rows[0].updated_at };
+    if (!isSignedIn()) throw new Error('Sign in with your Supabase Auth account first.');
+    syncState = 'syncing';
+    pulling = true;
+    updateStatusPill();
+    try {
+      const uid = encodeURIComponent(cfg.user.id);
+      const rows = await req(`/rest/v1/tl_academy_snapshots?user_id=eq.${uid}&select=state_json,updated_at&limit=1`);
+      if (!rows || !rows.length) throw new Error('No cloud snapshot found yet — click "Push Local → Supabase" first.');
+      TA_STORE.importJSON(JSON.stringify(rows[0].state_json));
+
+      // Also restore AI Mentor conversation history if available
+      try {
+        const aiRows = await req(`/rest/v1/tl_ai_conversations?user_id=eq.${uid}&select=messages&limit=1`);
+        if (aiRows && aiRows.length && Array.isArray(aiRows[0].messages)) {
+          localStorage.setItem(AI_HIST_KEY, JSON.stringify(aiRows[0].messages));
+        }
+      } catch { /* ignore */ }
+
+      cfg.lastSyncAt = rows[0].updated_at;
+      syncState = 'synced';
+      saveCfg();
+      updateStatusPill();
+      return { pulledAt: rows[0].updated_at };
+    } catch (err) {
+      syncState = 'error';
+      updateStatusPill();
+      throw err;
+    } finally {
+      pulling = false;
+    }
   }
 
-  return { getCfg, setCredentials, signUp, signIn, signOut, testConnection, pushState, pullState };
+  // Debounced auto-sync on any local progress/journal/arcade/AI change
+  function scheduleAutoPush() {
+    if (pulling || !cfg.autoSync || !isSignedIn()) return;
+    clearTimeout(autoPushTimer);
+    autoPushTimer = setTimeout(() => {
+      pushState().catch(() => {});
+    }, 1500);
+  }
+
+  // Hydrate ALL 8 public read-only catalog tables from Supabase when seeded (graceful offline fallback)
+  async function hydrateCatalogIfAvailable() {
+    try {
+      const h = headers('');
+      const getT = async (q) => {
+        const r = await fetch(`${cfg.url}/rest/v1/${q}`, { headers: h });
+        return r.ok ? r.json() : null;
+      };
+      const [mods, exs, pats, strats, opts, exer, books, ttypes] = await Promise.all([
+        getT('tl_modules?select=*&order=sort_order.asc'),
+        getT('tl_real_examples?select=*'),
+        getT('tl_patterns?select=*'),
+        getT('tl_strategies?select=*'),
+        getT('tl_option_presets?select=*'),
+        getT('tl_exercises?select=*&order=sort_order.asc'),
+        getT('tl_books?select=*&order=sort_order.asc'),
+        getT('tl_trading_types?select=*')
+      ]);
+      let count = 0;
+      if (Array.isArray(mods) && mods.length >= 10) {
+        window.TA_CURRICULUM = mods.map(m => ({ id: m.id, code: m.code, title: m.title, level: m.level, duration: m.duration, icon: m.icon, summary: m.summary, sources: m.sources, quickChecks: m.quick_checks, sections: m.sections }));
+        count += mods.length;
+      }
+      if (Array.isArray(exs) && exs.length >= 30) {
+        const map = {};
+        exs.forEach(e => { map[e.key] = { tag: e.tag, title: e.title, story: e.story, lesson: e.lesson }; });
+        window.TA_REAL_EXAMPLES = map;
+        count += exs.length;
+      }
+      if (Array.isArray(pats) && pats.length >= 25) {
+        window.TA_CANDLESTICKS = pats.filter(p => p.kind === 'candlestick').map(p => p.payload);
+        window.TA_CHART_PATTERNS = pats.filter(p => p.kind === 'chart').map(p => p.payload);
+        window.TA_INDICATORS = pats.filter(p => p.kind === 'indicator').map(p => p.payload);
+        count += pats.length;
+      }
+      if (Array.isArray(strats) && strats.length >= 10) {
+        window.TA_STRATEGIES = strats.map(s => s.payload);
+        const gMap = {};
+        strats.forEach(s => { if (s.guide) gMap[s.id] = s.guide; });
+        window.TA_STRATEGY_GUIDES = gMap;
+        count += strats.length;
+      }
+      if (Array.isArray(opts) && opts.length >= 10) {
+        window.TA_OPTION_PRESETS = opts.map(o => o.payload);
+        count += opts.length;
+      }
+      if (Array.isArray(exer) && exer.length >= 10) {
+        window.TA_EXERCISES = exer.map(e => ({ id: e.id, day: e.day_label, phase: e.phase, moduleId: e.module_id, title: e.title, duration: e.duration, objectives: e.objectives, steps: e.steps, quiz: e.quiz }));
+        count += exer.length;
+      }
+      if (Array.isArray(books) && books.length >= 12) {
+        window.TA_BEGINNER_BOOKS = books.filter(b => b.is_beginner_track).map(b => b.payload);
+        const grpMap = {};
+        books.filter(b => !b.is_beginner_track).forEach(b => {
+          grpMap[b.category] = grpMap[b.category] || [];
+          grpMap[b.category].push(b.payload);
+        });
+        window.TA_REFERENCES = Object.entries(grpMap).map(([category, items]) => ({ category, items }));
+        count += books.length;
+      }
+      if (Array.isArray(ttypes) && ttypes.length >= 5) {
+        window.TA_TRADING_TYPES = ttypes.map(t => t.payload);
+        count += ttypes.length;
+      }
+      return count > 0;
+    } catch { return false; }
+  }
+
+  // Boot hook: refresh pill + auto-pull cloud progress if already signed in
+  function init() {
+    updateStatusPill();
+    if (isSignedIn()) {
+      pullState().catch(() => {});
+    }
+    hydrateCatalogIfAvailable().catch(() => {});
+  }
+
+  return {
+    getCfg, isSignedIn, setCredentials, signUp, signIn, signOut,
+    testConnection, pushState, pullState, scheduleAutoPush,
+    hydrateCatalogIfAvailable, updateStatusPill, init
+  };
 })();
