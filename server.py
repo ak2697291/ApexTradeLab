@@ -336,7 +336,8 @@ def run_mentor_agent(question: str, mode: str, shared_ctx: str):
         '  "keyPoints": [{"label": "2-4 word label", "detail": "Crisp 1-sentence insight"}],\n'
         '  "takeaway": "One memorable closing line"\n'
         "}\n"
-        "Provide 3 to 4 keyPoints. Be accurate, honest about risk, and zero fluff."
+        "Provide 3 to 4 keyPoints. Be accurate, honest about risk, and zero fluff.\n"
+        "IMPORTANT: Always write the full form in parentheses right next to any trading/finance abbreviation on first mention (e.g., 'ATR (Average True Range)', 'DTE (Days to Expiration)', 'R:R (Risk-to-Reward Ratio)', 'IV (Implied Volatility)', 'OI (Open Interest)', 'LTP (Last Traded Price)', 'SMA (Simple Moving Average)', 'EMA (Exponential Moving Average)', 'RSI (Relative Strength Index)')."
     )
     user_msg = f"Context:\n{shared_ctx}\n\nUser Question: {question}"
     raw, model = call_azure_openai(
@@ -401,7 +402,8 @@ def run_coach_agent(question: str, mode: str, shared_ctx: str):
         '  "quiz": {"q": "One crisp active-recall check question", "a": "Short direct answer"},\n'
         '  "nextAction": {"label": "Short action button label", "view": "one valid view id"},\n'
         '  "followUps": ["Short follow-up prompt 1", "Short follow-up prompt 2", "Short follow-up prompt 3"]\n'
-        "}"
+        "}\n"
+        "IMPORTANT: Write the full form in parentheses right next to any abbreviation on first mention (e.g., 'IVR (Implied Volatility Rank)', 'VRP (Variance Risk Premium)', 'PCR (Put-Call Ratio)', 'SL (Stop-Loss)')."
     )
     user_msg = f"Context:\n{shared_ctx}\n\nUser Question: {question}"
     raw, model = call_azure_openai(

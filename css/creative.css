@@ -14,6 +14,28 @@ body {
     var(--bg-mesh);
 }
 
+/* Inline Abbreviation Full-Form Expander & Tooltip */
+.ta-abbr-wrap {
+  display: inline;
+}
+.ta-abbr {
+  text-decoration: underline dotted color-mix(in srgb, var(--accent) 55%, transparent);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.ta-abbr-full {
+  font-size: 0.87em;
+  font-weight: 500;
+  color: var(--text-dim);
+  letter-spacing: 0;
+}
+.ai-block.analogy .ta-abbr-full,
+.ai-block.example .ta-abbr-full,
+.ai-block.traps .ta-abbr-full,
+.ai-block.pro .ta-abbr-full {
+  color: var(--text-muted);
+}
+
 /* Generous bottom padding so floating Ask Apex AI button never crowds text */
 .view-container {
   padding-bottom: 112px;
