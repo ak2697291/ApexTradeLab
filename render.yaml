@@ -16,3 +16,7 @@ services:
         sync: false
       - key: AZURE_OPENAI_DEPLOYMENT
         value: "gpt-5-chat-himanshuL"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false

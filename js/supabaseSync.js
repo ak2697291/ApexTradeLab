@@ -1,38 +1,82 @@
 // Zero-Dependency Supabase Auth + Full Automatic Cloud Sync Adapter
-// Stores EVERYTHING in namespaced `tl_*` tables on `rudjdpnltcenvipuqerf` (SystemDesignProject):
+// Runtime config (SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY) is loaded from server env via GET /api/config.
+// Never hardcodes project URLs, refs, or keys in client JavaScript.
 // - Private user data (owner-only RLS): tl_profiles, tl_learning_progress, tl_quiz_attempts,
 //   tl_risk_policies, tl_trade_journal, tl_arcade_stats, tl_ai_conversations, tl_academy_snapshots
 // - Public read-only content catalog: tl_modules, tl_real_examples, tl_patterns, tl_strategies,
 //   tl_option_presets, tl_exercises, tl_books, tl_trading_types
 window.TA_SUPABASE = (function () {
-  const CFG_KEY = 'apex_tradelab_supabase_cfg_v1';
-  const DEFAULT_URL = 'https://rudjdpnltcenvipuqerf.supabase.co';
-  const DEFAULT_PUBLISHABLE_KEY = 'sb_publishable_2XQbGiSW2aQmFqGmTEs60Q_95W_7r5s';
+  const SESSION_KEY = 'apex_tradelab_supabase_cfg_v1';
   const AI_HIST_KEY = 'apex_tradelab_ai_history_v1';
 
-  let syncState = 'idle'; // 'idle' | 'syncing' | 'synced' | 'error'
+  let runtimeUrl = '';
+  let runtimeKey = '';
+  let configLoaded = false;
+  let configPromise = null;
+  let syncState = 'idle'; // 'idle' | 'syncing' | 'sync_error' -> 'error'
   let autoPushTimer = null;
   let pulling = false;
 
   function loadCfg() {
-    const base = { url: DEFAULT_URL, anonKey: DEFAULT_PUBLISHABLE_KEY, accessToken: '', refreshToken: '', user: null, lastSyncAt: null, autoSync: true };
+    const base = { accessToken: '', refreshToken: '', user: null, lastSyncAt: null, autoSync: true };
     try {
-      const raw = localStorage.getItem(CFG_KEY);
+      const raw = localStorage.getItem(SESSION_KEY);
       if (!raw) return base;
       const parsed = JSON.parse(raw);
-      return Object.assign(base, parsed, {
-        url: parsed.url || DEFAULT_URL,
-        anonKey: parsed.anonKey || DEFAULT_PUBLISHABLE_KEY
-      });
+      return {
+        accessToken: parsed.accessToken || '',
+        refreshToken: parsed.refreshToken || '',
+        user: parsed.user || null,
+        lastSyncAt: parsed.lastSyncAt || null,
+        autoSync: parsed.autoSync !== false
+      };
     } catch { return base; }
   }
 
   let cfg = loadCfg();
   function saveCfg() {
-    try { localStorage.setItem(CFG_KEY, JSON.stringify(cfg)); } catch { /* ignore */ }
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify({
+        accessToken: cfg.accessToken,
+        refreshToken: cfg.refreshToken,
+        user: cfg.user,
+        lastSyncAt: cfg.lastSyncAt,
+        autoSync: cfg.autoSync
+      }));
+    } catch { /* ignore */ }
   }
-  function getCfg() { return cfg; }
+
+  function isConfigured() { return !!(runtimeUrl && runtimeKey); }
+  function getCfg() {
+    return Object.assign({}, cfg, {
+      configured: isConfigured(),
+      configLoaded
+    });
+  }
   function isSignedIn() { return !!(cfg.accessToken && cfg.user && cfg.user.id); }
+
+  async function ensureConfig() {
+    if (configLoaded) return isConfigured();
+    if (configPromise) return configPromise;
+    configPromise = (async () => {
+      try {
+        const res = await fetch('/api/config', { cache: 'no-store' });
+        if (res.ok) {
+          const d = await res.json();
+          runtimeUrl = (d.supabaseUrl || '').trim().replace(/\/+$/, '');
+          runtimeKey = (d.supabasePublishableKey || '').trim();
+        }
+      } catch {
+        runtimeUrl = '';
+        runtimeKey = '';
+      } finally {
+        configLoaded = true;
+        updateStatusPill();
+      }
+      return isConfigured();
+    })();
+    return configPromise;
+  }
 
   function updateStatusPill() {
     const pill = document.getElementById('cloud-sync-pill');
@@ -59,13 +103,6 @@ window.TA_SUPABASE = (function () {
 
   function getSyncState() { return syncState; }
 
-  function setCredentials(url, anonKey) {
-    cfg.url = (url || DEFAULT_URL).trim().replace(/\/+$/, '');
-    cfg.anonKey = (anonKey || DEFAULT_PUBLISHABLE_KEY).trim();
-    saveCfg();
-    updateStatusPill();
-  }
-
   function signOut() {
     cfg.accessToken = '';
     cfg.refreshToken = '';
@@ -76,15 +113,15 @@ window.TA_SUPABASE = (function () {
   }
 
   function headers(authToken) {
-    const h = { 'Content-Type': 'application/json', 'apikey': cfg.anonKey };
+    const h = { 'Content-Type': 'application/json', 'apikey': runtimeKey };
     if (authToken) h['Authorization'] = `Bearer ${authToken}`;
     return h;
   }
 
   async function tryRefreshSession() {
-    if (!cfg.refreshToken) return false;
+    if (!cfg.refreshToken || !isConfigured()) return false;
     try {
-      const res = await fetch(`${cfg.url}/auth/v1/token?grant_type=refresh_token`, {
+      const res = await fetch(`${runtimeUrl}/auth/v1/token?grant_type=refresh_token`, {
         method: 'POST',
         headers: headers(''),
         body: JSON.stringify({ refresh_token: cfg.refreshToken })
@@ -103,9 +140,12 @@ window.TA_SUPABASE = (function () {
   }
 
   async function req(path, opts = {}, retryAuth = true) {
-    if (!cfg.url || !cfg.anonKey) throw new Error('Enter your Supabase Project URL and Publishable Key first.');
+    await ensureConfig();
+    if (!isConfigured()) {
+      throw new Error('Supabase is not configured on this server. Set SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY environment variables.');
+    }
     const token = opts.token !== undefined ? opts.token : cfg.accessToken;
-    const res = await fetch(`${cfg.url}${path}`, {
+    const res = await fetch(`${runtimeUrl}${path}`, {
       ...opts,
       headers: Object.assign(headers(token), opts.headers || {})
     });
@@ -160,8 +200,11 @@ window.TA_SUPABASE = (function () {
   }
 
   async function testConnection() {
-    if (!cfg.url || !cfg.anonKey) throw new Error('Provide Project URL and Publishable Key.');
-    const res = await fetch(`${cfg.url}/rest/v1/tl_academy_snapshots?select=updated_at&limit=1`, {
+    await ensureConfig();
+    if (!isConfigured()) {
+      throw new Error('SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY are not set in the server environment.');
+    }
+    const res = await fetch(`${runtimeUrl}/rest/v1/tl_academy_snapshots?select=updated_at&limit=1`, {
       headers: headers(cfg.accessToken || '')
     });
     if (res.status === 404) throw new Error('Connected, but `tl_*` tables were not found.');
@@ -349,9 +392,11 @@ window.TA_SUPABASE = (function () {
   // Hydrate ALL 8 public read-only catalog tables from Supabase when seeded (graceful offline fallback)
   async function hydrateCatalogIfAvailable() {
     try {
+      const ok = await ensureConfig();
+      if (!ok) return false;
       const h = headers('');
       const getT = async (q) => {
-        const r = await fetch(`${cfg.url}/rest/v1/${q}`, { headers: h });
+        const r = await fetch(`${runtimeUrl}/rest/v1/${q}`, { headers: h });
         return r.ok ? r.json() : null;
       };
       const [mods, exs, pats, strats, opts, exer, books, ttypes] = await Promise.all([
@@ -414,9 +459,11 @@ window.TA_SUPABASE = (function () {
     } catch { return false; }
   }
 
-  // Boot hook: refresh pill + auto-pull cloud progress if already signed in
-  function init() {
+  // Boot hook: load server env config first, then hydrate catalog & auto-pull user cloud progress
+  async function init() {
     updateStatusPill();
+    const ok = await ensureConfig();
+    if (!ok) return;
     if (isSignedIn()) {
       pullState().catch(() => {});
     }
@@ -424,7 +471,7 @@ window.TA_SUPABASE = (function () {
   }
 
   return {
-    getCfg, isSignedIn, getSyncState, setCredentials, signUp, signIn, signOut,
+    getCfg, isConfigured, isSignedIn, getSyncState, ensureConfig, signUp, signIn, signOut,
     testConnection, pushState, pullState, scheduleAutoPush,
     hydrateCatalogIfAvailable, updateStatusPill, init
   };

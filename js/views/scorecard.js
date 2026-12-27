@@ -250,46 +250,45 @@ window.TA_VIEWS.scorecard = function (el, nav, initialTab) {
 
     if (activeTab === 'supabase') {
       const sb = TA_SUPABASE.getCfg();
+      if (!sb.configLoaded && TA_SUPABASE.ensureConfig) {
+        TA_SUPABASE.ensureConfig().then(() => { if (activeTab === 'supabase') render(); });
+      }
+      const envOk = sb.configured;
       body.innerHTML = `
         <div class="grid grid-asymmetric">
           <div class="card">
-            <div class="row-between" style="margin-bottom:8px">
-              <h2 class="section-title" style="margin:0">☁ Supabase Cloud Sync (Project: rudjdpnltcenvipuqerf)</h2>
-              <span class="badge ${sb.user ? 'badge-bull' : 'badge-amber'}">${sb.user ? `Signed in: ${sb.user.email}` : 'Offline / Not Connected'}</span>
+            <div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+              <h2 class="section-title" style="margin:0">☁ Supabase Cloud Sync</h2>
+              <div class="row" style="gap:6px">
+                <span class="badge ${envOk ? 'badge-bull' : 'badge-amber'}">${envOk ? 'Env Configured' : 'Env Not Set'}</span>
+                <span class="badge ${sb.user ? 'badge-bull' : 'badge-amber'}">${sb.user ? `Signed in: ${sb.user.email}` : 'Not Signed In'}</span>
+              </div>
             </div>
-            <p class="small muted">Keep <code>localStorage</code> as your fast offline cache, and optionally sync modules completed, books read, quiz attempts, risk policy, and trade journal to your Supabase Postgres database using RLS-secured Auth.</p>
+            <p class="small muted">Keep <code>localStorage</code> as your fast offline cache and automatically sync modules completed, books read, quiz attempts, Arcade streaks, badges, risk policy, trade journal &amp; AI Mentor chat to Postgres using RLS-secured Auth.</p>
 
-            <div class="grid grid-2" style="gap:10px;margin:12px 0">
-              <div class="field"><label class="field-label">Supabase Project URL</label><input type="text" id="sb-url" value="${sb.url}" placeholder="https://<ref>.supabase.co" /></div>
-              <div class="field"><label class="field-label">Publishable / Anon Key</label><input type="text" id="sb-key" value="${sb.anonKey}" placeholder="sb_publishable_... or eyJ..." /></div>
+            <div class="callout ${envOk ? 'callout-info' : 'callout-warn'}" style="margin:12px 0">
+              <strong>Managed via Environment Variables</strong>
+              ${envOk
+                ? 'Server environment provides <code>SUPABASE_URL</code> and <code>SUPABASE_PUBLISHABLE_KEY</code> automatically via <code>/api/config</code> — zero keys or project refs are stored in source code.'
+                : 'Set <code>SUPABASE_URL</code> and <code>SUPABASE_PUBLISHABLE_KEY</code> in <code>.env.local</code> (local) or Render Environment Variables (production), then restart the server.'}
             </div>
-            <div class="row" style="margin-bottom:14px">
-              <button id="sb-save-cfg" class="btn btn-sm">Save Keys</button>
+
+            <div class="row" style="gap:8px;margin-bottom:14px;flex-wrap:wrap">
               <button id="sb-test" class="btn btn-sm btn-primary">Test Connection</button>
-            </div>
-            <hr class="sep"/>
-
-            ${sb.user ? `
-              <div class="row" style="gap:8px;margin-bottom:10px">
+              ${sb.user ? `
                 <button id="sb-push" class="btn btn-bull btn-sm">⬆ Push Local → Supabase</button>
-                <button id="sb-pull" class="btn btn-primary btn-sm">⬇ Pull Supabase → Local</button>
+                <button id="sb-pull" class="btn btn-sm">⬇ Pull Supabase → Local</button>
                 <button id="sb-signout" class="btn btn-sm btn-ghost">Sign Out</button>
-              </div>
-              <div class="xs muted mono">Last cloud sync: ${sb.lastSyncAt ? new Date(sb.lastSyncAt).toLocaleString() : 'Never yet'}</div>
-            ` : `
-              <h3 class="section-title" style="font-size:14px">Supabase Auth Sign In / Create Account</h3>
-              <div class="grid grid-2" style="gap:10px;margin-bottom:10px">
-                <div class="field"><label class="field-label">Email</label><input type="text" id="sb-email" placeholder="you@example.com" /></div>
-                <div class="field"><label class="field-label">Password</label><input type="password" id="sb-pass" placeholder="Min 6 chars" /></div>
-              </div>
-              <div class="row">
-                <button id="sb-signin" class="btn btn-primary btn-sm">Sign In</button>
-                <button id="sb-signup" class="btn btn-sm">Create Account</button>
-              </div>
-            `}
-            <div id="sb-status" class="callout callout-tip" style="margin-top:14px;margin-bottom:0">
+              ` : `
+                <button id="sb-open-signin" class="btn btn-bull btn-sm">Sign In</button>
+                <button id="sb-open-signup" class="btn btn-sm">Create Account</button>
+              `}
+            </div>
+            ${sb.user ? `<div class="xs muted mono" style="margin-bottom:12px">Last cloud sync: ${sb.lastSyncAt ? new Date(sb.lastSyncAt).toLocaleString() : 'Never yet'}</div>` : ''}
+
+            <div id="sb-status" class="callout callout-tip" style="margin-top:8px;margin-bottom:0">
               <strong>Live Schema + Auto-Sync Ready ✓</strong>
-              Connected to <code>SystemDesignProject (rudjdpnltcenvipuqerf)</code>. All <strong>16 namespaced tables</strong> (8 private owner-only RLS + 8 public read-only content catalog) are live. Sign in once and every lesson, quiz, Arcade score, streak, badge, risk policy, journal trade &amp; AI chat auto-syncs silently in the background!
+              All <strong>16 namespaced tables</strong> (8 private owner-only RLS + 8 public read-only content catalog) are configured. Sign in once and every lesson, quiz, Arcade score, streak, badge, risk policy, journal trade &amp; AI chat auto-syncs silently in the background!
             </div>
           </div>
 
@@ -298,8 +297,9 @@ window.TA_VIEWS.scorecard = function (el, nav, initialTab) {
             <div class="xs muted stack" style="gap:6px">
               <div><strong class="text-bull">Private User Data (Owner-Only RLS):</strong><br/><code>tl_profiles</code> · <code>tl_learning_progress</code> · <code>tl_quiz_attempts</code> · <code>tl_risk_policies</code> · <code>tl_trade_journal</code> · <code>tl_arcade_stats</code> · <code>tl_ai_conversations</code> · <code>tl_academy_snapshots</code></div>
               <div><strong class="text-accent">Public Content Catalog (Read-Only):</strong><br/><code>tl_modules</code> · <code>tl_real_examples</code> · <code>tl_patterns</code> · <code>tl_strategies</code> · <code>tl_option_presets</code> · <code>tl_exercises</code> · <code>tl_books</code> · <code>tl_trading_types</code></div>
+              <div><strong>Environment Vars:</strong> <code>SUPABASE_URL</code> · <code>SUPABASE_PUBLISHABLE_KEY</code> (see <code>.env.example</code>)</div>
               <div><strong>Seed File:</strong> <code>supabase/seed_content.sql</code> (re-generated via <code>node scripts/gen_seed.js</code>)</div>
-              <div><strong>Security:</strong> Modern Publishable Key; <code>anon</code> revoked on all private tables; zero client write access on catalog tables.</div>
+              <div><strong>Security:</strong> Server-injected publishable key; <code>anon</code> revoked on private tables; zero client write access on catalog tables.</div>
             </div>
           </div>
         </div>
@@ -310,11 +310,8 @@ window.TA_VIEWS.scorecard = function (el, nav, initialTab) {
         stEl.className = `callout ${cls}`;
         stEl.innerHTML = `<strong>${title}</strong>${text}`;
       };
-      const saveCreds = () => TA_SUPABASE.setCredentials(body.querySelector('#sb-url').value, body.querySelector('#sb-key').value);
 
-      body.querySelector('#sb-save-cfg').addEventListener('click', () => { saveCreds(); showMsg('callout-tip', 'Saved', 'Project URL and key saved locally.'); });
       body.querySelector('#sb-test').addEventListener('click', async () => {
-        saveCreds();
         try {
           const r = await TA_SUPABASE.testConnection();
           showMsg('callout-tip', 'Connected & Protected!', r.protectedByRLS
@@ -325,25 +322,10 @@ window.TA_VIEWS.scorecard = function (el, nav, initialTab) {
         }
       });
 
-      const si = body.querySelector('#sb-signin');
-      if (si) si.addEventListener('click', async () => {
-        saveCreds();
-        try {
-          await TA_SUPABASE.signIn(body.querySelector('#sb-email').value.trim(), body.querySelector('#sb-pass').value);
-          window.TA_TOAST('Signed in to Supabase!');
-          render();
-        } catch (err) { showMsg('callout-danger', 'Sign In Failed', err.message); }
-      });
-
-      const su = body.querySelector('#sb-signup');
-      if (su) su.addEventListener('click', async () => {
-        saveCreds();
-        try {
-          const d = await TA_SUPABASE.signUp(body.querySelector('#sb-email').value.trim(), body.querySelector('#sb-pass').value);
-          showMsg('callout-tip', 'Account Created', d.access_token ? 'Signed in! You can push your local progress now.' : 'Check your email inbox to confirm your Supabase account.');
-          if (d.access_token) render();
-        } catch (err) { showMsg('callout-danger', 'Sign Up Failed', err.message); }
-      });
+      const osi = body.querySelector('#sb-open-signin');
+      if (osi) osi.addEventListener('click', () => window.TA_AUTH && TA_AUTH.open('signin'));
+      const osu = body.querySelector('#sb-open-signup');
+      if (osu) osu.addEventListener('click', () => window.TA_AUTH && TA_AUTH.open('signup'));
 
       const pushBtn = body.querySelector('#sb-push');
       if (pushBtn) pushBtn.addEventListener('click', async () => {

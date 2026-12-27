@@ -32,6 +32,8 @@ load_env_file(BASE_DIR / ".env")
 AZURE_ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip()
 AZURE_API_KEY = os.environ.get("AZURE_OPENAI_API_KEY", "").strip()
 AZURE_DEPLOYMENT = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-5-chat-himanshuL").strip()
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_PUBLISHABLE_KEY = os.environ.get("SUPABASE_PUBLISHABLE_KEY", "").strip()
 PORT = int(os.environ.get("PORT", "8091"))
 HOST = os.environ.get("HOST", "0.0.0.0")
 
@@ -57,6 +59,14 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         clean_path = self.path.split("?")[0]
+        if clean_path == "/api/config":
+            self._send_json(200, {
+                "supabaseUrl": SUPABASE_URL,
+                "supabasePublishableKey": SUPABASE_PUBLISHABLE_KEY,
+                "supabaseConfigured": bool(SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY),
+                "aiConfigured": bool(AZURE_ENDPOINT and AZURE_API_KEY),
+            })
+            return
         if clean_path == "/api/ai/status":
             self._send_json(200, {
                 "configured": bool(AZURE_ENDPOINT and AZURE_API_KEY),
@@ -130,5 +140,5 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     server = ThreadingHTTPServer((HOST, PORT), TradeLabHandler)
-    print(f"Apex TradeLab running at http://{HOST}:{PORT}/ (AI configured: {bool(AZURE_ENDPOINT and AZURE_API_KEY)})", flush=True)
+    print(f"Apex TradeLab running at http://{HOST}:{PORT}/ (AI configured: {bool(AZURE_ENDPOINT and AZURE_API_KEY)}, Supabase configured: {bool(SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY)})", flush=True)
     server.serve_forever()

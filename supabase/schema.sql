@@ -1,5 +1,4 @@
 -- Apex TradeLab — Namespaced Supabase Postgres Schema (tl_* prefix)
--- Project: SystemDesignProject (rudjdpnltcenvipuqerf)
 -- Namespaced with `tl_` so zero existing tables (profiles, study_topics, ef_*, etc.) are touched.
 
 create extension if not exists pgcrypto;
