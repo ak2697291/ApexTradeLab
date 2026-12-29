@@ -221,12 +221,18 @@ window.TA_AI = (function () {
       ? TA_AI_VISUALS.render(agentData.visual, `${msgIdx}-${Math.floor(Math.random() * 999)}`)
       : '';
 
+    const lq = agentData.liveQuote;
+    const lqPill = lq && lq.price != null
+      ? `<span class="ai-tel-pill ${lq.changePct >= 0 ? 'bull' : ''}">💹 ${escapeHTML(lq.symbol)} ${escapeHTML(lq.currency)} ${lq.price} (${lq.changePct >= 0 ? '+' : ''}${lq.changePct}%)</span>`
+      : '';
+
     return `<div class="ai-agent-card">
       <div class="ai-telemetry">
-        <span class="ai-tel-pill">⚡ Parallel · ${(tel.agents || []).length || 5} Agents</span>
+        <span class="ai-tel-pill">⚡ Parallel · ${(tel.agents || []).length || 6} Agents</span>
+        ${lqPill}
         ${tel.hasImage ? `<span class="ai-tel-pill">📷 Vision Analyzed</span>` : ''}
         ${visualHtml ? `<span class="ai-tel-pill">🎨 Live Visual</span>` : ''}
-        ${sources.length ? `<span class="ai-tel-pill bull">🌐 ${sources.length} Web Source${sources.length > 1 ? 's' : ''}</span>` : ''}
+        ${sources.length ? `<span class="ai-tel-pill bull">🌐 ${sources.length} Source${sources.length > 1 ? 's' : ''}${tel.pagesRead ? ` · ${tel.pagesRead} Read` : ''}</span>` : ''}
         ${tel.academyMatchCount ? `<span class="ai-tel-pill">📚 ${tel.academyMatchCount} Lab Match${tel.academyMatchCount > 1 ? 'es' : ''}</span>` : ''}
         ${sec ? `<span>${escapeHTML(sec)}</span>` : ''}
       </div>

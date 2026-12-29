@@ -51,7 +51,200 @@ SUPABASE_PUBLISHABLE_KEY = os.environ.get("SUPABASE_PUBLISHABLE_KEY", "").strip(
 PORT = int(os.environ.get("PORT", "8091"))
 HOST = os.environ.get("HOST", "0.0.0.0")
 
-UA = "ApexTradeLab/1.0 (Educational Trading Academy)"
+UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+SERPER_API_KEY = os.environ.get("SERPER_API_KEY", "").strip()
+
+MARKET_ALIASES = {
+    "sbi": "SBIN.NS", "state bank of india": "SBIN.NS", "sbin": "SBIN.NS",
+    "reliance": "RELIANCE.NS", "ril": "RELIANCE.NS",
+    "hdfc": "HDFCBANK.NS", "hdfc bank": "HDFCBANK.NS",
+    "icici": "ICICIBANK.NS", "icici bank": "ICICIBANK.NS",
+    "tcs": "TCS.NS", "infosys": "INFY.NS", "infy": "INFY.NS",
+    "wipro": "WIPRO.NS", "itc": "ITC.NS",
+    "tata motors": "TATAMOTORS.NS", "tata steel": "TATASTEEL.NS",
+    "bajaj finance": "BAJFINANCE.NS", "kotak": "KOTAKBANK.NS",
+    "axis bank": "AXISBANK.NS", "bharti airtel": "BHARTIARTL.NS", "airtel": "BHARTIARTL.NS",
+    "nifty": "^NSEI", "nifty 50": "^NSEI", "nifty50": "^NSEI",
+    "sensex": "^BSESN", "bank nifty": "^NSEBANK", "banknifty": "^NSEBANK",
+    "gold": "GC=F", "silver": "SI=F", "crude oil": "CL=F", "crude": "CL=F",
+    "usd inr": "INR=X", "usdinr": "INR=X",
+    "bitcoin": "BTC-USD", "btc": "BTC-USD", "ethereum": "ETH-USD", "eth": "ETH-USD",
+    "apple": "AAPL", "aapl": "AAPL", "nvidia": "NVDA", "nvda": "NVDA",
+    "microsoft": "MSFT", "msft": "MSFT", "tesla": "TSLA", "tsla": "TSLA",
+    "google": "GOOGL", "alphabet": "GOOGL", "amazon": "AMZN", "meta": "META",
+    "sp500": "^GSPC", "s&p 500": "^GSPC", "nasdaq": "^IXIC"
+}
+
+QUOTE_INTENT_RE = re.compile(
+    r"\b(price|ltp|share|stock|quote|trading at|current|latest|today|live|rate|chart|market cap|52w|52-week)\b",
+    re.I
+)
+QUOTE_STOP_WORDS = {
+    "what", "is", "the", "latest", "current", "today", "todays", "live", "now",
+    "share", "shares", "stock", "stocks", "price", "ltp", "quote", "rate", "of",
+    "in", "on", "nse", "bse", "india", "indian", "inr", "usd", "me", "give",
+    "show", "tell", "check", "for", "and", "chart", "news", "value", "trading", "at"
+}
+
+
+def resolve_market_symbol(raw_query: str):
+    q_low = (raw_query or "").lower().strip()
+    if not q_low:
+        return None
+    # Check aliases only if query looks like a price/market lookup or matches an alias directly
+    has_intent = bool(QUOTE_INTENT_RE.search(q_low))
+    # Sort longest alias first so "state bank of india" / "bank nifty" match before "nifty"
+    for alias in sorted(MARKET_ALIASES.keys(), key=len, reverse=True):
+        if re.search(rf"(^|[^a-z0-9]){re.escape(alias)}(?=$|[^a-z0-9])", q_low):
+            if has_intent or len(q_low.split()) <= 3:
+                return MARKET_ALIASES[alias]
+    if not has_intent:
+        return None
+    cleaned = [w for w in re.sub(r"[^a-z0-9\s.\-]", " ", q_low).split() if w not in QUOTE_STOP_WORDS and len(w) >= 2]
+    if not cleaned:
+        return None
+    term = " ".join(cleaned[:3])
+    # Skip obvious non-stock queries (like cricket match score)
+    if re.search(r"\b(match|cricket|scorecard|winner|ipl|t20|odi|football|weather|movie|recipe)\b", q_low):
+        return None
+    try:
+        data = http_get_json(
+            f"https://query1.finance.yahoo.com/v1/finance/search?q={urllib.parse.quote(term)}&quotesCount=6&newsCount=0",
+            timeout=4.5
+        )
+        quotes = data.get("quotes") or []
+        prefer_india = bool(re.search(r"\b(nse|bse|india|indian|inr|rs|nifty|sensex)\b", q_low))
+        def score_quote(qt):
+            sym = qt.get("symbol") or ""
+            ex = qt.get("exchange") or ""
+            qtype = (qt.get("quoteType") or "").upper()
+            sc = 0
+            if qtype in ("EQUITY", "INDEX", "CRYPTOCURRENCY", "ETF"):
+                sc += 5
+            if sym.endswith(".NS") or ex == "NSI":
+                sc += 6 if prefer_india else 2
+            if ex in ("NMS", "NYQ", "CCC"):
+                sc += 4 if not prefer_india else 1
+            if qtype == "OPTION":
+                sc -= 10
+            return sc
+        ranked = sorted([x for x in quotes if x.get("symbol")], key=score_quote, reverse=True)
+        return ranked[0]["symbol"] if ranked else None
+    except Exception:
+        return None
+
+
+def fetch_live_market_quote(raw_query: str):
+    symbol = resolve_market_symbol(raw_query)
+    if not symbol:
+        return None
+    try:
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}?range=1mo&interval=1d"
+        data = http_get_json(url, timeout=5.0)
+        result = ((data.get("chart") or {}).get("result") or [None])[0]
+        if not result:
+            return None
+        meta = result.get("meta") or {}
+        price = meta.get("regularMarketPrice")
+        if price is None:
+            return None
+        timestamps = result.get("timestamp") or []
+        qobj = ((result.get("indicators") or {}).get("quote") or [{}])[0]
+        opens = qobj.get("open") or []
+        highs = qobj.get("high") or []
+        lows = qobj.get("low") or []
+        closes = qobj.get("close") or []
+        candles = []
+        for i in range(len(timestamps)):
+            o, h, l, c = opens[i], highs[i], lows[i], closes[i]
+            if None in (o, h, l, c):
+                continue
+            dt = datetime.datetime.fromtimestamp(timestamps[i], tz=datetime.timezone.utc)
+            candles.append({
+                "lbl": dt.strftime("%b %d"),
+                "o": round(float(o), 2),
+                "h": round(float(h), 2),
+                "l": round(float(l), 2),
+                "c": round(float(c), 2)
+            })
+        recent = candles[-12:]
+        prev_close = recent[-2]["c"] if len(recent) >= 2 else (meta.get("previousClose") or meta.get("chartPreviousClose"))
+        chg = (float(price) - float(prev_close)) if prev_close else 0.0
+        chg_pct = (chg / float(prev_close) * 100.0) if prev_close else 0.0
+        mkt_ts = meta.get("regularMarketTime")
+        mkt_time_str = datetime.datetime.fromtimestamp(mkt_ts, tz=datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if mkt_ts else ""
+        return {
+            "symbol": symbol,
+            "name": meta.get("shortName") or meta.get("longName") or symbol,
+            "exchange": meta.get("exchangeName") or "",
+            "currency": meta.get("currency") or "",
+            "price": round(float(price), 2),
+            "prevClose": round(float(prev_close), 2) if prev_close else None,
+            "change": round(chg, 2),
+            "changePct": round(chg_pct, 2),
+            "dayHigh": round(float(meta["regularMarketDayHigh"]), 2) if meta.get("regularMarketDayHigh") is not None else None,
+            "dayLow": round(float(meta["regularMarketDayLow"]), 2) if meta.get("regularMarketDayLow") is not None else None,
+            "week52High": round(float(meta["fiftyTwoWeekHigh"]), 2) if meta.get("fiftyTwoWeekHigh") is not None else None,
+            "week52Low": round(float(meta["fiftyTwoWeekLow"]), 2) if meta.get("fiftyTwoWeekLow") is not None else None,
+            "volume": meta.get("regularMarketVolume"),
+            "marketTime": mkt_time_str,
+            "url": f"https://finance.yahoo.com/quote/{urllib.parse.quote(symbol)}",
+            "candles": recent
+        }
+    except Exception:
+        return None
+
+
+def fetch_page_excerpt(url: str, max_chars: int = 1100):
+    if not url or "news.google.com/rss/articles/" in url or "wikipedia.org" in url:
+        return ""
+    try:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": UA,
+            "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9"
+        })
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if "html" not in ctype:
+                return ""
+            raw = resp.read(140_000).decode("utf-8", errors="replace")
+        # Strip non-content boilerplate blocks cleanly
+        raw = re.sub(r"<(script|style|noscript|svg|nav|footer|header|form|aside)[\s\S]*?</\1>", " ", raw, flags=re.I)
+        txt = html.unescape(re.sub(r"<[^>]+>", " ", raw))
+        txt = re.sub(r"\s+", " ", txt).strip()
+        if len(txt) < 120 or re.search(r"captcha|verify you are human|access denied|enable javascript", txt[:500], re.I):
+            return ""
+        return txt[:max_chars]
+    except Exception:
+        return ""
+
+
+def search_serper(query: str):
+    if not SERPER_API_KEY:
+        return []
+    try:
+        payload = json.dumps({"q": query, "num": 5}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://google.serper.dev/search",
+            data=payload,
+            method="POST",
+            headers={"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(req, timeout=5.5) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        out = []
+        for r in (data.get("organic") or [])[:5]:
+            if r.get("link"):
+                out.append({
+                    "title": (r.get("title") or "Web")[:100],
+                    "url": r["link"],
+                    "snippet": (r.get("snippet") or "")[:300],
+                    "origin": "Google Search"
+                })
+        return out
+    except Exception:
+        return []
 STOP_WORDS = {
     "what", "is", "are", "the", "a", "an", "in", "of", "to", "for", "on", "and",
     "or", "how", "why", "when", "where", "can", "you", "me", "explain", "tell",
@@ -306,14 +499,15 @@ def search_tavily(query: str):
 def run_parallel_web_research(raw_query: str):
     q = clean_search_query(raw_query)
     if not q and not (raw_query or "").strip():
-        return []
+        return [], None
     finance_mode = query_looks_finance(raw_query)
     live_q = (raw_query or q).strip()[:120]
 
-    # Run all live web, news, and encyclopedia sources concurrently!
-    buckets = {"bing": [], "gnews": [], "wiki": [], "ddg": [], "tavily": []}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+    # Phase 1A: Run live market quote + all web/news/encyclopedia sources concurrently!
+    buckets = {"quote": None, "bing": [], "gnews": [], "wiki": [], "ddg": [], "tavily": [], "serper": []}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=7) as pool:
         fut_map = {
+            pool.submit(fetch_live_market_quote, raw_query): "quote",
             pool.submit(search_bing_news_rss, live_q): "bing",
             pool.submit(search_google_news_rss, live_q): "gnews",
             pool.submit(search_wikipedia, q or live_q, finance_mode): "wiki",
@@ -321,25 +515,40 @@ def run_parallel_web_research(raw_query: str):
         }
         if TAVILY_API_KEY:
             fut_map[pool.submit(search_tavily, raw_query)] = "tavily"
+        if SERPER_API_KEY:
+            fut_map[pool.submit(search_serper, raw_query)] = "serper"
         for fut in concurrent.futures.as_completed(fut_map, timeout=7.5):
             key = fut_map[fut]
             try:
-                buckets[key] = fut.result() or []
+                buckets[key] = fut.result()
             except Exception:
                 pass
 
-    # Prioritize Tavily (if set) -> live Bing/Google news snippets -> Wikipedia -> DDG
-    # For evergreen finance concepts, put Wikipedia right alongside news!
-    order = (
-        ["tavily", "wiki", "ddg", "bing", "gnews"]
-        if finance_mode
-        else ["tavily", "bing", "gnews", "wiki", "ddg"]
-    )
+    live_quote = buckets["quote"]
     sources = []
     seen_urls = set()
     seen_titles = set()
+
+    if live_quote:
+        sym = live_quote["symbol"]
+        cur = live_quote["currency"]
+        p = live_quote["price"]
+        cp = live_quote["changePct"]
+        sources.append({
+            "title": f"{live_quote['name']} ({sym}) — {cur} {p} ({cp:+.2f}%)",
+            "url": live_quote["url"],
+            "snippet": f"Live quote {cur} {p} ({live_quote['change']:+.2f}, {cp:+.2f}%), Day {live_quote['dayLow']}-{live_quote['dayHigh']}, 52W {live_quote['week52Low']}-{live_quote['week52High']}.",
+            "origin": "Yahoo Finance Live"
+        })
+        seen_urls.add(live_quote["url"])
+
+    order = (
+        ["serper", "tavily", "wiki", "ddg", "bing", "gnews"]
+        if finance_mode
+        else ["serper", "tavily", "bing", "gnews", "wiki", "ddg"]
+    )
     for name in order:
-        for item in buckets[name]:
+        for item in (buckets[name] or []):
             u = (item.get("url") or "").strip()
             t = (item.get("title") or "").strip().lower()[:60]
             if not u or u in seen_urls or t in seen_titles:
@@ -348,8 +557,25 @@ def run_parallel_web_research(raw_query: str):
             seen_titles.add(t)
             sources.append(item)
             if len(sources) >= 7:
-                return sources
-    return sources
+                break
+        if len(sources) >= 7:
+            break
+
+    # Phase 1B: Read clean body excerpts from top 3 direct publisher URLs concurrently!
+    read_candidates = [s for s in sources if s.get("origin") in ("Live Web", "Google Search", "Web")][:3]
+    if read_candidates:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            f_map = {pool.submit(fetch_page_excerpt, s["url"]): s for s in read_candidates}
+            for fut in concurrent.futures.as_completed(f_map, timeout=4.2):
+                s = f_map[fut]
+                try:
+                    body = fut.result() or ""
+                    if body:
+                        s["pageText"] = body
+                except Exception:
+                    pass
+
+    return sources, live_quote
 
 
 def call_azure_openai(messages, max_tokens=2600):
@@ -403,16 +629,31 @@ def build_agent_context(req_data):
     progress = ctx.get("progress") or ""
     academy_hits = ctx.get("academyMatches") or []
     web_sources = req_data.get("_web_sources") or []
+    live_quote = req_data.get("_live_quote")
     hist = req_data.get("history") or []
+
+    quote_txt = "None."
+    if live_quote:
+        quote_txt = (
+            f"SYMBOL: {live_quote['symbol']} ({live_quote['name']}, {live_quote['exchange']})\n"
+            f"EXACT LIVE PRICE: {live_quote['currency']} {live_quote['price']} "
+            f"(Day change: {live_quote['change']:+.2f} / {live_quote['changePct']:+.2f}% vs prev close {live_quote['prevClose']})\n"
+            f"Day Range: {live_quote['dayLow']} – {live_quote['dayHigh']} | "
+            f"52-Week Range: {live_quote['week52Low']} – {live_quote['week52High']} | "
+            f"Volume: {live_quote['volume']} | As of: {live_quote['marketTime']}\n"
+            f"Recent Daily Candles ({len(live_quote['candles'])}): {json.dumps(live_quote['candles'][-6:])}"
+        )
 
     acad_txt = "\n".join(
         f"- [{m.get('type','Item')}] {m.get('title','')}: {m.get('snippet','')}"
         for m in academy_hits[:5]
     ) or "None matched."
     web_txt = "\n".join(
-        f"- [{s.get('origin','Web')}] {s.get('title','')}: {s.get('snippet','')} ({s.get('url','')})"
-        for s in web_sources[:5]
-    ) or "No live web hits returned (use core verified finance knowledge)."
+        f"- [{s.get('origin','Web')}] {s.get('title','')}: {s.get('snippet','')}"
+        + (f"\n  FULL PAGE EXCERPT: {s['pageText'][:700]}" if s.get("pageText") else "")
+        + f" ({s.get('url','')})"
+        for s in web_sources[:6]
+    ) or "No live web hits returned."
     hist_txt = "\n".join(
         f"{h.get('role','user').upper()}: {str(h.get('content',''))[:260]}"
         for h in hist[-4:]
@@ -422,9 +663,10 @@ def build_agent_context(req_data):
         f"Current live date/time: {now_str}\n"
         f"Current screen: {view} {('('+detail+')') if detail else ''}\n"
         f"{progress}\n\n"
+        f"LIVE MARKET QUOTE (real-time exchange feed):\n{quote_txt}\n\n"
         f"Recent conversation:\n{hist_txt or '(new question)'}\n\n"
         f"Apex TradeLab matching curriculum:\n{acad_txt}\n\n"
-        f"LIVE INTERNET SEARCH RESULTS (fetched just now):\n{web_txt}"
+        f"LIVE INTERNET SEARCH RESULTS & PAGE EXCERPTS (fetched just now):\n{web_txt}"
     )
 
 
@@ -690,14 +932,15 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
         mode = (req_data.get("mode") or "deep").strip()
         t0 = time.time()
 
-        # Phase 1: Parallel live internet knowledge retrieval
+        # Phase 1: Parallel live market quote + web/news search + webpage excerpt reader
         web_query = question
         if image_data_url and len(question.split()) > 14:
             web_query = "technical analysis chart risk management trading"
-        web_sources = run_parallel_web_research(web_query)
+        web_sources, live_quote = run_parallel_web_research(web_query)
         research_ms = int((time.time() - t0) * 1000)
 
         req_data["_web_sources"] = web_sources
+        req_data["_live_quote"] = live_quote
         shared_ctx = build_agent_context(req_data)
 
         # Phase 2: Parallel multi-agent LLM synthesis (3 specialized agents concurrently, multimodal when image attached!)
@@ -728,6 +971,22 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
             except Exception as exc:
                 errors.append(f"visual: {exc}")
 
+        # Always display REAL exchange candles when a live stock quote was fetched!
+        if live_quote and len(live_quote.get("candles") or []) >= 4 and not image_data_url:
+            lv = []
+            if live_quote.get("dayHigh") is not None:
+                lv.append({"label": "High", "price": live_quote["dayHigh"], "tone": "bull"})
+            lv.append({"label": "LTP", "price": live_quote["price"], "tone": "accent"})
+            if live_quote.get("dayLow") is not None:
+                lv.append({"label": "Low", "price": live_quote["dayLow"], "tone": "bear"})
+            visual = {
+                "type": "candles",
+                "title": f"{live_quote['name']} ({live_quote['symbol']}) — Live {live_quote['currency']} {live_quote['price']} ({live_quote['changePct']:+.2f}%)",
+                "caption": f"Real daily OHLC candles via Yahoo Finance · 52W Range: {live_quote['week52Low']} – {live_quote['week52High']} · Updated {live_quote['marketTime']}",
+                "candles": live_quote["candles"],
+                "levels": lv
+            }
+
         if not mentor and not coach:
             self._send_json(502, {"error": " | ".join(errors) or "Agent pipeline failed"})
             return
@@ -735,23 +994,30 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
         synthesis_ms = int((time.time() - t1) * 1000)
         total_ms = int((time.time() - t0) * 1000)
         acad_matches = (req_data.get("context") or {}).get("academyMatches") or []
-        agents_list = ["Web Research", "Academy Context", "Concept Mentor", "Risk Coach", "Visual Designer"]
+        agents_list = ["Web Research", "Page Reader", "Academy Context", "Concept Mentor", "Risk Coach", "Visual Designer"]
+        if live_quote:
+            agents_list.insert(0, "Live Market Quote")
         if image_data_url:
             agents_list.insert(0, "Vision Analysis")
+        # Return clean sources without bulky internal pageText
+        public_sources = [{k: v for k, v in s.items() if k != "pageText"} for s in web_sources]
         self._send_json(200, {
             "mentor": mentor,
             "coach": coach,
             "visual": visual,
-            "sources": web_sources,
+            "liveQuote": {k: v for k, v in live_quote.items() if k != "candles"} if live_quote else None,
+            "sources": public_sources,
             "telemetry": {
                 "agents": agents_list,
                 "researchMs": research_ms,
                 "synthesisMs": synthesis_ms,
                 "totalMs": total_ms,
-                "webSourceCount": len(web_sources),
+                "webSourceCount": len(public_sources),
+                "pagesRead": sum(1 for s in web_sources if s.get("pageText")),
                 "academyMatchCount": len(acad_matches),
                 "hasVisual": bool(visual),
                 "hasImage": bool(image_data_url),
+                "hasQuote": bool(live_quote),
                 "model": model_used
             }
         })
