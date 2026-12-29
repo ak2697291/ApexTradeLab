@@ -4,8 +4,10 @@ window.TA_VIEWS.arcade = function (el, nav) {
   let game = 'chart';
   let score = 0, combo = 0, round = 0;
 
-  // Game 1 state (Candle Blitz)
-  let cTarget = null, cOpts = [], cResult = null;
+  // Game 1 state (Candle Blitz — Look-Alike Hard Mode!)
+  const CQ = window.TA_CANDLE_QUIZ;
+  let cHard = true, cLastId = '', cRound = null, cResult = null;
+  let cStats = { right: 0, total: 0 };
   // Game 2 state (Real Chart-Pattern Simulator with Target, Stop-Loss & P&L Ledger)
   const SIM = window.TA_PATTERN_SIM;
   let ledger = SIM.loadLedger();
@@ -22,24 +24,34 @@ window.TA_VIEWS.arcade = function (el, nav) {
   let simHintOpen = false;
   let replayTimer = null;
 
-  // Game 3 state (Risk Rapid-Fire)
-  const RISK_CARDS = [
-    { q: 'Account ₹10L · Risk 1% · Entry ₹500 · Stop ₹480. Exact shares?', opts: ['500 shares', '2,000 shares', '100 shares'], ans: 0, exp: '1R = ₹10,000. Stop dist = ₹20. 10,000 ÷ 20 = 500 shares!' },
-    { q: 'Account drops -50%. Gain needed to break even?', opts: ['+50%', '+100%', '+75%'], ans: 1, exp: 'DD ÷ (1 − DD) = 0.5 ÷ 0.5 = +100%!' },
-    { q: 'Earnings tonight · IV = 85% · You think stock rises +3%. Smartest move?', opts: ['Buy naked ATM call', 'Use debit/credit spread or skip IV crush', '10× leverage futures'], ans: 1, exp: 'IV collapse (85%→30%) easily wipes out +3% Delta gains!' },
-    { q: 'You hit −2R daily loss limit before lunch. Pro move?', opts: ['Lock out & walk away', 'Double size to win it back', 'Remove stop-losses'], ans: 0, exp: 'Circuit breakers stop a normal -2R day from becoming a -15R blowup.' },
-    { q: 'Price gaps BELOW your Stop-Limit sell floor (trigger 100, limit 99). Result?', opts: ['Filled at 100', 'Skipped / trapped unfilled!', 'Broker refunds'], ans: 1, exp: 'Stop-Limit turns into a resting limit order — gaps skip straight past it!' },
-    { q: 'System has 35% win rate, Avg Win +3.5R, Avg Loss −1R. Profitable?', opts: ['No, <50% WR!', 'YES! +0.575R expectancy!', 'Break-even'], ans: 1, exp: '(0.35×3.5) − (0.65×1) = +0.575R per trade!' },
-    { q: 'Stock jumps +3% while Open Interest surges +20%. Which quadrant?', opts: ['Short Covering', 'Long Buildup (Bullish!)', 'Long Unwinding'], ans: 1, exp: 'Price ↑ + OI ↑ means fresh buyers aggressively entering!' },
-    { q: 'Bull market breakout happens on 0.5× average volume. Trust it?', opts: ['All-in immediately!', 'Suspect fakeout — wait for RVOL ≥ 1.5× or retest', 'Short with 5× margin'], ans: 1, exp: 'Low-volume breakouts lack institutional sponsorship and sweep stops frequently.' }
-  ];
-  let rIdx = 0, rResult = null;
+  // Game 3 state (Infinite Procedural Risk Rapid-Fire + Pro Scenarios)
+  const RB = window.TA_RISK_BLITZ;
+  let rFilter = 'all'; // 'all' | 'math' | 'scenario'
+  let rCard = RB.nextQuestion(rFilter), rResult = null;
+  let rStats = { right: 0, total: 0, bestStreak: 0, streak: 0 };
+  let rBlitzActive = false, rTimeLeft = 60, rTimer = null;
+
+  const stopBlitzTimer = () => { if (rTimer) { clearInterval(rTimer); rTimer = null; } };
+  const startBlitzTimer = () => {
+    stopBlitzTimer();
+    rBlitzActive = true; rTimeLeft = 60; rStats = { right: 0, total: 0, bestStreak: 0, streak: 0 };
+    rCard = RB.nextQuestion(rFilter); rResult = null;
+    rTimer = setInterval(() => {
+      if (!el.isConnected) { stopBlitzTimer(); rBlitzActive = false; return; }
+      rTimeLeft--;
+      if (rTimeLeft <= 0) {
+        stopBlitzTimer();
+        rBlitzActive = false;
+        TA_PLAYFUL.celebrate(`⏱ 60s Blitz Done! ${rStats.right}/${rStats.total} Correct`, true);
+      }
+      render();
+    }, 1000);
+    render();
+  };
 
   const pickCandleRound = () => {
-    const pool = TA_CANDLESTICKS;
-    cTarget = pool[Math.floor(Math.random() * pool.length)];
-    const distractors = pool.filter(p => p.id !== cTarget.id).sort(() => Math.random() - 0.5).slice(0, 3);
-    cOpts = [cTarget, ...distractors].sort(() => Math.random() - 0.5);
+    cRound = CQ.dealRound(cHard, cLastId);
+    cLastId = cRound.target.id;
     cResult = null;
   };
 
@@ -123,18 +135,26 @@ window.TA_VIEWS.arcade = function (el, nav) {
       <div id="arcade-body"></div>
     `;
 
-    el.querySelectorAll('[data-g]').forEach(b => b.addEventListener('click', () => { stopReplay(); game = b.dataset.g; render(); }));
+    el.querySelectorAll('[data-g]').forEach(b => b.addEventListener('click', () => { stopReplay(); stopBlitzTimer(); rBlitzActive = false; game = b.dataset.g; render(); }));
     const body = el.querySelector('#arcade-body');
 
     if (game === 'candles') {
-      body.innerHTML = `<div class="card" style="max-width:760px;margin:0 auto">
-        <div class="row-between" style="margin-bottom:10px">
-          <h2 class="section-title" style="margin:0">Identify This Candlestick Pattern!</h2>
-          <span class="badge mono">${cTarget.candlesCount}-bar formation</span>
+      const cTarget = cRound.target;
+      const acc = cStats.total ? Math.round((cStats.right / cStats.total) * 100) : 0;
+      body.innerHTML = `<div class="card" style="max-width:780px;margin:0 auto">
+        <div class="row-between" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+          <div>
+            <h2 class="section-title" style="margin:0">Identify This Candlestick Pattern!</h2>
+            <div class="xs muted">${cHard ? `${cRound.trendHint} · Paired with confusing look-alike twins!` : `${cTarget.candlesCount}-bar formation`}</div>
+          </div>
+          <div class="row" style="gap:6px">
+            <span class="badge mono">${cStats.right}/${cStats.total}${cStats.total ? ` (${acc}%)` : ''}</span>
+            <button type="button" id="c-hard-toggle" class="btn btn-sm ${cHard ? 'btn-bear' : ''}">${cHard ? '🔥 Hard Mode ON' : 'Normal Mode'}</button>
+          </div>
         </div>
-        <div class="chart-box" style="max-width:440px;margin:0 auto 14px">${TA_VISUALS.candlestickSVG(cTarget, 340, 175)}</div>
+        <div class="chart-box" style="max-width:460px;margin:0 auto 14px">${TA_VISUALS.candlestickSVG(cTarget, 360, 185)}</div>
         <div class="grid grid-2" style="gap:10px">
-          ${cOpts.map(o => {
+          ${cRound.opts.map(o => {
             let cls = 'btn';
             if (cResult) {
               if (o.id === cTarget.id) cls = 'btn btn-bull';
@@ -144,15 +164,19 @@ window.TA_VIEWS.arcade = function (el, nav) {
           }).join('')}
         </div>
         ${cResult ? `<div class="callout ${cResult.ok ? 'callout-tip' : 'callout-warn'}" style="margin-top:14px">
-          <strong>${cResult.ok ? '🎯 Spot On!' : `Oops — that’s ${cTarget.name}`} (${cTarget.type} · ${cTarget.reversalRate}% Bulkowski Rev. Rate)</strong>
-          ${cTarget.psychology}
-          <div style="margin-top:10px"><button class="btn btn-primary btn-sm" id="c-next">Next Pattern →</button></div>
+          <strong>${cResult.ok ? '🎯 Sharp Eyes!' : `Close — that’s ${cTarget.name}`} (${cTarget.type}${cTarget.reversalRate ? ` · ${cTarget.reversalRate}% Bulkowski` : ''})</strong>
+          <div style="margin-top:4px">${cTarget.psychology}</div>
+          ${cTarget.compareTip ? `<div class="xs" style="margin-top:6px;font-weight:700;color:var(--accent)">🔍 Twin Check: ${cTarget.compareTip}</div>` : ''}
+          <div style="margin-top:10px"><button class="btn btn-primary btn-sm" id="c-next">Next Look-Alike Challenge →</button></div>
         </div>` : ''}
+        <div class="xs dim" style="margin-top:12px;text-align:center">22 formations incl. look-alike twins (Hammer vs Hanging Man, Shooting Star vs Inverted Hammer, Engulfing vs Harami vs Piercing/Dark Cloud, Tweezers, Dojis &amp; Crows)</div>
       </div>`;
+      body.querySelector('#c-hard-toggle').addEventListener('click', () => { cHard = !cHard; pickCandleRound(); render(); });
       body.querySelectorAll('[data-pick-c]').forEach(b => b.addEventListener('click', () => {
         const ok = b.dataset.pickC === cTarget.id;
         cResult = { ok, picked: b.dataset.pickC };
-        award(ok, 15);
+        cStats.total++; if (ok) cStats.right++;
+        award(ok, cHard ? 25 : 15);
         render();
       }));
       const nx = body.querySelector('#c-next');
@@ -437,6 +461,7 @@ window.TA_VIEWS.arcade = function (el, nav) {
 
         stopReplay();
         replayTimer = setInterval(() => {
+          if (!el.isConnected) { stopReplay(); return; }
           simVisibleCount++;
           if (simVisibleCount >= Math.min(simRound.allBars.length, Math.max(stopCount, simRound.preBars.length + 1))) {
             stopReplay();
@@ -478,37 +503,69 @@ window.TA_VIEWS.arcade = function (el, nav) {
     }
 
     if (game === 'risk') {
-      const card = RISK_CARDS[rIdx % RISK_CARDS.length];
-      body.innerHTML = `<div class="card" style="max-width:720px;margin:0 auto">
-        <div class="row-between" style="margin-bottom:8px">
-          <span class="badge badge-violet mono">Card ${(rIdx % RISK_CARDS.length) + 1} / ${RISK_CARDS.length}</span>
-          <span class="badge badge-amber">⚡ Fast Instincts</span>
+      const acc = rStats.total ? Math.round((rStats.right / rStats.total) * 100) : 0;
+      body.innerHTML = `<div class="card" style="max-width:780px;margin:0 auto">
+        <div class="row-between" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn btn-sm ${rFilter === 'all' ? 'btn-primary' : ''}" data-rf="all">All (${RB.MATH_COUNT} Math + ${RB.SCENARIO_COUNT} Pro)</button>
+            <button type="button" class="btn btn-sm ${rFilter === 'math' ? 'btn-primary' : ''}" data-rf="math">🧮 Math Drills (Infinite)</button>
+            <button type="button" class="btn btn-sm ${rFilter === 'scenario' ? 'btn-primary' : ''}" data-rf="scenario">🧠 Pro Scenarios</button>
+          </div>
+          <div class="row" style="gap:6px">
+            ${rBlitzActive
+              ? `<span class="badge badge-bear mono">⏱ ${rTimeLeft}s</span>`
+              : `<button type="button" id="rk-blitz" class="btn btn-sm btn-amber" style="background:var(--amber-soft);color:var(--amber);border-color:rgba(251,191,36,0.35)">⏱ 60s Blitz</button>`}
+            <span class="badge mono">${rStats.right}/${rStats.total}${rStats.total ? ` (${acc}%)` : ''}</span>
+          </div>
         </div>
-        <h2 style="margin:6px 0 16px;font-family:var(--font-display);font-size:22px">${card.q}</h2>
-        <div class="stack" style="gap:10px">
-          ${card.opts.map((opt, oi) => {
+
+        <div class="row-between" style="margin-bottom:6px">
+          <span class="badge badge-violet mono">${rCard.category}</span>
+          <span class="badge badge-bull mono">${rCard.kind === 'math' ? 'Procedural Numbers' : 'Real Scenario'} · Streak ${rStats.streak}</span>
+        </div>
+
+        <h2 style="margin:6px 0 16px;font-family:var(--font-display);font-size:20px;line-height:1.35">${rCard.q}</h2>
+        <div class="grid grid-2" style="gap:10px">
+          ${rCard.opts.map((opt, oi) => {
             let cls = 'btn';
             if (rResult) {
-              if (oi === card.ans) cls = 'btn btn-bull';
+              if (oi === rCard.ans) cls = 'btn btn-bull';
               else if (oi === rResult.picked) cls = 'btn btn-bear';
             }
-            return `<button class="${cls}" style="padding:13px;justify-content:flex-start" data-rk="${oi}" ${rResult ? 'disabled' : ''}>${String.fromCharCode(65 + oi)}. ${opt}</button>`;
+            return `<button class="${cls}" style="padding:13px;justify-content:flex-start;text-align:left" data-rk="${oi}" ${rResult ? 'disabled' : ''}><strong>${String.fromCharCode(65 + oi)}.</strong>&nbsp;${opt}</button>`;
           }).join('')}
         </div>
         ${rResult ? `<div class="callout ${rResult.ok ? 'callout-tip' : 'callout-warn'}" style="margin-top:14px">
-          <strong>${rResult.ok ? '✓ Pro Instinct!' : '✗ Careful!'}</strong> ${card.exp}
-          <div style="margin-top:10px"><button class="btn btn-primary btn-sm" id="rk-next">Next Rapid-Fire Card →</button></div>
+          <strong>${rResult.ok ? '✓ Pro Instinct!' : '✗ Check the Math:'}</strong> ${rCard.exp}
+          <div style="margin-top:10px"><button class="btn btn-primary btn-sm" id="rk-next">Next Question →</button></div>
         </div>` : ''}
+        <div class="xs dim" style="margin-top:12px;text-align:center">Best streak: ${rStats.bestStreak} · Fresh randomized Position Sizing, Drawdown, Expectancy, R:R, Fee Drag, Leverage, Options Greeks, Rule of 16, Kelly &amp; Iron Condor drills!</div>
       </div>`;
+      body.querySelectorAll('[data-rf]').forEach(b => b.addEventListener('click', () => {
+        rFilter = b.dataset.rf;
+        rCard = RB.nextQuestion(rFilter);
+        rResult = null;
+        render();
+      }));
+      const blitzBtn = body.querySelector('#rk-blitz');
+      if (blitzBtn) blitzBtn.addEventListener('click', startBlitzTimer);
       body.querySelectorAll('[data-rk]').forEach(b => b.addEventListener('click', () => {
         const picked = +b.dataset.rk;
-        const ok = picked === card.ans;
+        const ok = picked === rCard.ans;
         rResult = { ok, picked };
-        award(ok, 15);
+        rStats.total++;
+        if (ok) {
+          rStats.right++;
+          rStats.streak++;
+          if (rStats.streak > rStats.bestStreak) rStats.bestStreak = rStats.streak;
+        } else {
+          rStats.streak = 0;
+        }
+        award(ok, rCard.kind === 'math' ? 20 : 15);
         render();
       }));
       const nx = body.querySelector('#rk-next');
-      if (nx) nx.addEventListener('click', () => { rIdx++; rResult = null; render(); });
+      if (nx) nx.addEventListener('click', () => { rCard = RB.nextQuestion(rFilter); rResult = null; render(); });
     }
   };
   render();
