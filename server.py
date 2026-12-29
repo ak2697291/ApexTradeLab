@@ -315,24 +315,58 @@ def build_agent_context(req_data):
     )
 
 
-def run_mentor_agent(question: str, mode: str, shared_ctx: str):
+IMAGE_DATA_URL_RE = re.compile(r"^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$")
+MAX_IMAGE_DATA_URL_LEN = 6_000_000  # ~4.5MB binary
+
+
+def validate_image_data_url(image_obj):
+    if not image_obj:
+        return None, None
+    if not isinstance(image_obj, dict):
+        return None, "Invalid image payload"
+    url = (image_obj.get("dataUrl") or "").strip()
+    if not url:
+        return None, None
+    if len(url) > MAX_IMAGE_DATA_URL_LEN:
+        return None, "Screenshot is too large (max ~4.5MB after compression)."
+    if not IMAGE_DATA_URL_RE.match(url):
+        return None, "Unsupported image format. Please upload PNG, JPEG, WebP, or GIF."
+    return url, None
+
+
+def build_user_content(text: str, image_data_url: str = None):
+    if not image_data_url:
+        return text
+    return [
+        {"type": "text", "text": text},
+        {"type": "image_url", "image_url": {"url": image_data_url, "detail": "high"}}
+    ]
+
+
+def run_mentor_agent(question: str, mode: str, shared_ctx: str, image_data_url: str = None):
     style_note = {
         "quick": "Keep every field ultra-crisp and punchy for a 15-second scan.",
         "code": "Focus workedExample/formula on clean Python pseudocode or exact quantitative implementation.",
         "deep": "Give a clear, thorough, high-signal structured breakdown with concrete ₹ or $ math."
     }.get(mode, "Give a crisp, high-signal structured breakdown with concrete ₹ or $ math.")
+    vision_note = (
+        "\nSCREENSHOT ATTACHED: Carefully inspect EVERY visible detail in the uploaded image — "
+        "ticker/timeframe, price action/candles, chart patterns, support/resistance levels, moving averages/indicators, "
+        "volume, option chain strikes/OI/Greeks, or broker P&L numbers. Reference exact visible numbers and label uncertainty clearly if blurry.\n"
+        if image_data_url else ""
+    )
 
     system = (
         "You are the Concept & Math Mentor Agent inside Apex TradeLab.\n"
         "Audience: Senior Software Engineer learning trading from Beginner to Pro.\n"
-        f"{style_note}\n"
+        f"{style_note}{vision_note}\n"
         "CRITICAL: Return ONLY valid JSON (no markdown fences, no prose outside JSON) matching this exact schema:\n"
         "{\n"
         '  "headline": "Punchy 4-8 word title",\n'
-        '  "tldr": "One crisp sentence capturing the entire concept",\n'
+        '  "tldr": "One crisp sentence capturing the entire concept or screenshot verdict",\n'
         '  "analogy": "Fun 1-2 sentence SWE or everyday ELI5 analogy",\n'
-        '  "formula": "Exact formula or rule in 1 short line (or empty string if none)",\n'
-        '  "workedExample": "Concrete Indian NSE (₹) or US ($) numerical walkthrough in 2-3 tight lines",\n'
+        '  "formula": "Exact formula, setup rule, or key levels line (or empty string if none)",\n'
+        '  "workedExample": "Concrete Indian NSE (₹) or US ($) numerical walkthrough (or exact screenshot trade plan: Entry / Stop / Target / R:R)",\n'
         '  "keyPoints": [{"label": "2-4 word label", "detail": "Crisp 1-sentence insight"}],\n'
         '  "takeaway": "One memorable closing line"\n'
         "}\n"
@@ -341,7 +375,7 @@ def run_mentor_agent(question: str, mode: str, shared_ctx: str):
     )
     user_msg = f"Context:\n{shared_ctx}\n\nUser Question: {question}"
     raw, model = call_azure_openai(
-        [{"role": "system", "content": system}, {"role": "user", "content": user_msg}],
+        [{"role": "system", "content": system}, {"role": "user", "content": build_user_content(user_msg, image_data_url)}],
         max_tokens=2600
     )
     parsed = extract_json_obj(raw)
@@ -358,9 +392,14 @@ def run_mentor_agent(question: str, mode: str, shared_ctx: str):
     return parsed, model
 
 
-def run_visual_agent(question: str, mode: str, shared_ctx: str):
+def run_visual_agent(question: str, mode: str, shared_ctx: str, image_data_url: str = None):
+    vision_note = (
+        "\nSCREENSHOT ATTACHED: Recreate or annotate the key visible price action, levels, risk/reward bars, payoff curve, or option-chain numbers from the screenshot cleanly as a live interactive diagram using the approximate real values visible!\n"
+        if image_data_url else ""
+    )
     system = (
         "You are the Visual Designer Agent inside Apex TradeLab.\n"
+        f"{vision_note}"
         "Create ONE crisp, accurate, creative data visualization or diagram JSON that visually teaches the user's question and worked example using real numbers.\n"
         "Choose the BEST type from these 6 schemas and return ONLY valid JSON (no markdown fences, no commentary):\n\n"
         "1) Candlestick + levels (price action, breakouts, patterns, entries/stops/targets):\n"
@@ -379,7 +418,7 @@ def run_visual_agent(question: str, mode: str, shared_ctx: str):
     )
     user_msg = f"Context:\n{shared_ctx}\n\nMode: {mode}\nUser Question: {question}"
     raw, model = call_azure_openai(
-        [{"role": "system", "content": system}, {"role": "user", "content": user_msg}],
+        [{"role": "system", "content": system}, {"role": "user", "content": build_user_content(user_msg, image_data_url)}],
         max_tokens=2800
     )
     parsed = extract_json_obj(raw)
@@ -388,10 +427,15 @@ def run_visual_agent(question: str, mode: str, shared_ctx: str):
     return None, model
 
 
-def run_coach_agent(question: str, mode: str, shared_ctx: str):
+def run_coach_agent(question: str, mode: str, shared_ctx: str, image_data_url: str = None):
     valid_views = "dashboard, learn, tradingTypes, arcade, charts, strategies, options, quant, exercises, scorecard, references"
+    vision_note = (
+        "\nSCREENSHOT ATTACHED: Identify specific risks, traps, missing confirmations (volume/HTF trend/stop-loss/IV crush/wide bid-ask spread), and invalidation triggers visible directly in this screenshot!\n"
+        if image_data_url else ""
+    )
     system = (
         "You are the Pro Risk & Action Coach Agent inside Apex TradeLab.\n"
+        f"{vision_note}"
         "Your job runs IN PARALLEL with the Concept Mentor: add real-world edge, pitfalls, live web synthesis, a mini self-check quiz, next app navigation action, and follow-up questions.\n"
         f"Valid app views for nextAction.view: {valid_views}.\n"
         "CRITICAL: Return ONLY valid JSON (no markdown fences, no prose outside JSON) matching this exact schema:\n"
@@ -407,7 +451,7 @@ def run_coach_agent(question: str, mode: str, shared_ctx: str):
     )
     user_msg = f"Context:\n{shared_ctx}\n\nUser Question: {question}"
     raw, model = call_azure_openai(
-        [{"role": "system", "content": system}, {"role": "user", "content": user_msg}],
+        [{"role": "system", "content": system}, {"role": "user", "content": build_user_content(user_msg, image_data_url)}],
         max_tokens=2600
     )
     parsed = extract_json_obj(raw)
@@ -488,6 +532,7 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
                 "provider": "Azure OpenAI",
                 "agentic": True,
                 "webSearch": True,
+                "vision": True,
                 "deepWeb": bool(TAVILY_API_KEY)
             })
             return
@@ -509,29 +554,43 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
         if not (AZURE_ENDPOINT and AZURE_API_KEY):
             self._send_json(503, {"error": "AI Mentor is not configured on this server."})
             return
+        image_data_url, img_err = validate_image_data_url(req_data.get("image"))
+        if img_err:
+            self._send_json(400, {"error": img_err})
+            return
         question = (req_data.get("question") or "").strip()
         if not question:
-            self._send_json(400, {"error": "question is required"})
-            return
+            if image_data_url:
+                question = (
+                    "Analyze this trading screenshot in detail: identify what is shown (chart, pattern, levels, "
+                    "indicators, option chain, or P&L), highlight what looks strong, risks/traps to avoid, "
+                    "and suggest a disciplined plan with entry, stop-loss, and target if applicable."
+                )
+            else:
+                self._send_json(400, {"error": "question or screenshot image is required"})
+                return
         mode = (req_data.get("mode") or "deep").strip()
         t0 = time.time()
 
         # Phase 1: Parallel live internet knowledge retrieval
-        web_sources = run_parallel_web_research(question)
+        web_query = question
+        if image_data_url and len(question.split()) > 14:
+            web_query = "technical analysis chart risk management trading"
+        web_sources = run_parallel_web_research(web_query)
         research_ms = int((time.time() - t0) * 1000)
 
         req_data["_web_sources"] = web_sources
         shared_ctx = build_agent_context(req_data)
 
-        # Phase 2: Parallel multi-agent LLM synthesis (3 specialized agents concurrently!)
+        # Phase 2: Parallel multi-agent LLM synthesis (3 specialized agents concurrently, multimodal when image attached!)
         t1 = time.time()
         mentor, coach, visual = None, None, None
         model_used = AZURE_DEPLOYMENT
         errors = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-            f_mentor = pool.submit(run_mentor_agent, question, mode, shared_ctx)
-            f_coach = pool.submit(run_coach_agent, question, mode, shared_ctx)
-            f_visual = pool.submit(run_visual_agent, question, mode, shared_ctx)
+            f_mentor = pool.submit(run_mentor_agent, question, mode, shared_ctx, image_data_url)
+            f_coach = pool.submit(run_coach_agent, question, mode, shared_ctx, image_data_url)
+            f_visual = pool.submit(run_visual_agent, question, mode, shared_ctx, image_data_url)
             try:
                 mentor, m1 = f_mentor.result(timeout=65)
                 if m1:
@@ -558,19 +617,23 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
         synthesis_ms = int((time.time() - t1) * 1000)
         total_ms = int((time.time() - t0) * 1000)
         acad_matches = (req_data.get("context") or {}).get("academyMatches") or []
+        agents_list = ["Web Research", "Academy Context", "Concept Mentor", "Risk Coach", "Visual Designer"]
+        if image_data_url:
+            agents_list.insert(0, "Vision Analysis")
         self._send_json(200, {
             "mentor": mentor,
             "coach": coach,
             "visual": visual,
             "sources": web_sources,
             "telemetry": {
-                "agents": ["Web Research", "Academy Context", "Concept Mentor", "Risk Coach", "Visual Designer"],
+                "agents": agents_list,
                 "researchMs": research_ms,
                 "synthesisMs": synthesis_ms,
                 "totalMs": total_ms,
                 "webSourceCount": len(web_sources),
                 "academyMatchCount": len(acad_matches),
                 "hasVisual": bool(visual),
+                "hasImage": bool(image_data_url),
                 "model": model_used
             }
         })
@@ -583,6 +646,9 @@ class TradeLabHandler(SimpleHTTPRequestHandler):
 
         try:
             length = int(self.headers.get("Content-Length", "0"))
+            if length > 8_000_000:
+                self._send_json(413, {"error": "Request payload too large (max ~8MB)."})
+                return
             raw = self.rfile.read(length) if length > 0 else b"{}"
             req_data = json.loads(raw.decode("utf-8"))
         except Exception as exc:

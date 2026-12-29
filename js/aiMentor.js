@@ -5,8 +5,116 @@ window.TA_AI = (function () {
   try { history = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); } catch { history = []; }
   let busy = false;
   let activeMode = 'deep'; // 'deep' | 'quick' | 'code'
-  let statusInfo = { configured: false, deployment: 'gpt-5-chat-himanshuL', agentic: true, webSearch: true };
-  let drawerEl = null, backdropEl = null, msgEl = null, inputEl = null, subEl = null;
+  let pendingImage = null; // { dataUrl, name, sizeKB, w, h }
+  let sessionImages = {}; // msgIdx -> dataUrl (in-memory only so localStorage stays lean!)
+  let statusInfo = { configured: false, deployment: 'gpt-5-chat-himanshuL', agentic: true, webSearch: true, vision: true };
+  let drawerEl = null, backdropEl = null, msgEl = null, inputEl = null, subEl = null, attachBarEl = null, fileInputEl = null;
+
+  function compressImageFile(file) {
+    return new Promise((resolve, reject) => {
+      if (!file || !/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type || '')) {
+        reject(new Error('Please choose a PNG, JPEG, WebP, or GIF image.'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read image file.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Could not decode image.'));
+        img.onload = () => {
+          const maxEdge = 1280;
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxEdge || h > maxEdge) {
+            const scale = maxEdge / Math.max(w, h);
+            w = Math.round(w * scale);
+            h = Math.round(h * scale);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          // Keep PNG for crisp chart screenshots under 1.2MB; otherwise use high-quality JPEG
+          let dataUrl = canvas.toDataURL('image/png');
+          if (dataUrl.length > 1_600_000) {
+            dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+          }
+          const sizeKB = Math.max(1, Math.round((dataUrl.length * 0.75) / 1024));
+          resolve({
+            dataUrl,
+            name: file.name || 'screenshot.png',
+            sizeKB,
+            w,
+            h
+          });
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function renderAttachmentPreview() {
+    if (!attachBarEl) return;
+    if (!pendingImage) {
+      attachBarEl.classList.add('hidden');
+      attachBarEl.innerHTML = '';
+      return;
+    }
+    attachBarEl.classList.remove('hidden');
+    attachBarEl.innerHTML = `
+      <div class="ai-attach-chip">
+        <img src="${pendingImage.dataUrl}" alt="Screenshot preview" />
+        <div class="ai-attach-meta">
+          <div class="ai-attach-name">${escapeHTML(pendingImage.name)}</div>
+          <div class="ai-attach-size">${pendingImage.w}×${pendingImage.h} · ${pendingImage.sizeKB} KB · Ready for Vision analysis</div>
+        </div>
+        <button type="button" id="ai-attach-rm" class="ai-attach-rm" aria-label="Remove screenshot">✕</button>
+      </div>
+    `;
+    attachBarEl.querySelector('#ai-attach-rm').addEventListener('click', () => {
+      pendingImage = null;
+      if (fileInputEl) fileInputEl.value = '';
+      renderAttachmentPreview();
+    });
+  }
+
+  async function handleImageFile(file) {
+    try {
+      const img = await compressImageFile(file);
+      pendingImage = img;
+      renderAttachmentPreview();
+      if (inputEl) inputEl.focus();
+      if (window.TA_TOAST) TA_TOAST('Screenshot attached! Press Ask to analyze.');
+    } catch (err) {
+      if (window.TA_TOAST) TA_TOAST(err.message || 'Could not attach image.');
+    }
+  }
+
+  function openLightbox(src, title) {
+    let modal = document.getElementById('ai-vis-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'ai-vis-modal';
+      modal.className = 'ai-vis-modal hidden';
+      modal.innerHTML = `<div class="ai-vis-modal-box">
+        <div class="row-between" style="margin-bottom:10px">
+          <strong id="ai-vis-m-title" style="font-family:var(--font-display);font-size:17px"></strong>
+          <button type="button" id="ai-vis-m-close" class="icon-btn" aria-label="Close">✕</button>
+        </div>
+        <div id="ai-vis-m-body" class="ai-visual-body"></div>
+        <div id="ai-vis-m-cap" class="ai-visual-cap"></div>
+      </div>`;
+      document.body.appendChild(modal);
+      modal.addEventListener('click', e => { if (e.target === modal) modal.classList.add('hidden'); });
+      modal.querySelector('#ai-vis-m-close').addEventListener('click', () => modal.classList.add('hidden'));
+    }
+    modal.querySelector('#ai-vis-m-title').textContent = title || 'Uploaded Screenshot';
+    modal.querySelector('#ai-vis-m-body').innerHTML = `<img src="${src}" alt="Screenshot" style="max-width:100%;height:auto;border-radius:12px;display:block;margin:0 auto" />`;
+    modal.querySelector('#ai-vis-m-cap').textContent = '';
+    modal.classList.remove('hidden');
+  }
 
   function saveHistory() {
     try { localStorage.setItem(HIST_KEY, JSON.stringify(history.slice(-20))); } catch { /* ignore */ }
@@ -115,6 +223,7 @@ window.TA_AI = (function () {
     return `<div class="ai-agent-card">
       <div class="ai-telemetry">
         <span class="ai-tel-pill">⚡ Parallel · ${(tel.agents || []).length || 5} Agents</span>
+        ${tel.hasImage ? `<span class="ai-tel-pill">📷 Vision Analyzed</span>` : ''}
         ${visualHtml ? `<span class="ai-tel-pill">🎨 Live Visual</span>` : ''}
         ${sources.length ? `<span class="ai-tel-pill bull">🌐 ${sources.length} Web Source${sources.length > 1 ? 's' : ''}</span>` : ''}
         ${tel.academyMatchCount ? `<span class="ai-tel-pill">📚 ${tel.academyMatchCount} Lab Match${tel.academyMatchCount > 1 ? 'es' : ''}</span>` : ''}
@@ -183,37 +292,51 @@ window.TA_AI = (function () {
       msgEl.innerHTML = `<div class="ai-agent-card">
         <div class="ai-telemetry">
           <span class="ai-tel-pill">⚡ 5-Agent Parallel Mode</span>
+          <span class="ai-tel-pill">📷 Screenshot Vision</span>
           <span class="ai-tel-pill">🎨 Live Code Diagrams</span>
           <span class="ai-tel-pill bull">🌐 Live Web Search</span>
         </div>
         <h3 class="ai-card-headline">Your Visual Agentic Mentor</h3>
-        <div class="ai-card-tldr">Every question launches 5 parallel agents — live web search, Academy context, Concept Mentor, Pro Risk Coach &amp; Visual Designer — returning a crisp briefing with interactive diagrams generated by code.</div>
+        <div class="ai-card-tldr">Ask anything — or <strong>paste (⌘V / Ctrl+V), drag-drop, or attach a chart screenshot</strong>! Parallel agents inspect your image, search live web knowledge, critique risks, and build interactive diagrams.</div>
         <div class="ai-kp-grid">
+          <div class="ai-kp-item"><div class="ai-kp-title">📷 Screenshot Analysis</div><div class="ai-kp-detail">Drop or paste TradingView charts, option chains, or broker P&amp;L.</div></div>
           <div class="ai-kp-item"><div class="ai-kp-title">🎨 Live Diagrams</div><div class="ai-kp-detail">Candles, payoff curves, risk gauges, flow charts &amp; custom SVG art.</div></div>
           <div class="ai-kp-item"><div class="ai-kp-title">🌐 Live Web Knowledge</div><div class="ai-kp-detail">Verified references with clickable source citations.</div></div>
-          <div class="ai-kp-item"><div class="ai-kp-title">🎓 Concept + Math Agent</div><div class="ai-kp-detail">Analogy, exact formula, key cards &amp; worked ₹/$ math.</div></div>
-          <div class="ai-kp-item"><div class="ai-kp-title">🛡 Pro Risk Coach</div><div class="ai-kp-detail">Real edge, beginner traps, quiz check &amp; lab shortcuts.</div></div>
+          <div class="ai-kp-item"><div class="ai-kp-title">🛡 Pro Risk Coach</div><div class="ai-kp-detail">Real edge, visible traps, quiz check &amp; one-click lab shortcuts.</div></div>
         </div>
       </div>`;
       return;
     }
 
     msgEl.innerHTML = history.map((m, idx) => {
-      if (m.role === 'user') return `<div class="ai-msg ai-msg-user">${escapeHTML(m.content)}</div>`;
+      if (m.role === 'user') {
+        const liveSrc = sessionImages[m.msgKey] || '';
+        const imgHtml = liveSrc
+          ? `<img class="ai-msg-img" src="${liveSrc}" data-zoom-img="${escapeHTML(m.msgKey)}" alt="${escapeHTML((m.imageMeta && m.imageMeta.name) || 'Screenshot')}" title="Click to enlarge" />`
+          : (m.imageMeta ? `<div class="ai-msg-img-note">📷 ${escapeHTML(m.imageMeta.name || 'Screenshot')} (${m.imageMeta.sizeKB || '?'} KB)</div>` : '');
+        return `<div class="ai-msg ai-msg-user">${imgHtml}${m.content ? `<div>${escapeHTML(m.content)}</div>` : ''}</div>`;
+      }
       if (m.agentData) return renderAgentCard(m.agentData, idx);
       return `<div class="ai-msg ai-msg-bot">${renderMD(m.content)}</div>`;
     }).join('');
 
     if (busy) {
       msgEl.innerHTML += `<div class="ai-pipeline">
-        <div class="ai-pipe-head">⚡ Running 5 agents in parallel…</div>
+        <div class="ai-pipe-head">⚡ Running agents in parallel…</div>
         <div class="ai-pipe-step"><span class="ai-pipe-dot"></span><span>Web Research Agent searching live internet knowledge</span></div>
         <div class="ai-pipe-step"><span class="ai-pipe-dot d2"></span><span>Academy Context Agent matching your modules &amp; progress</span></div>
-        <div class="ai-pipe-step"><span class="ai-pipe-dot d3"></span><span>Concept &amp; Math Mentor drafting structured card</span></div>
-        <div class="ai-pipe-step"><span class="ai-pipe-dot d4"></span><span>Pro Risk Coach checking traps, edge &amp; quiz check</span></div>
+        <div class="ai-pipe-step"><span class="ai-pipe-dot d3"></span><span>Concept &amp; Math Mentor analyzing ${pendingImage || busy === 'vision' ? 'screenshot & drafting card' : 'structured card'}</span></div>
+        <div class="ai-pipe-step"><span class="ai-pipe-dot d4"></span><span>Pro Risk Coach checking visible traps, edge &amp; quiz</span></div>
         <div class="ai-pipe-step"><span class="ai-pipe-dot"></span><span>Visual Designer generating live interactive diagram</span></div>
       </div>`;
     }
+
+    msgEl.querySelectorAll('[data-zoom-img]').forEach(img => {
+      img.addEventListener('click', () => {
+        const src = sessionImages[img.dataset.zoomImg];
+        if (src) openLightbox(src, img.alt || 'Screenshot');
+      });
+    });
 
     // Bind dynamic card actions & live visual controls
     if (window.TA_AI_VISUALS) TA_AI_VISUALS.bindAll(msgEl);
@@ -279,27 +402,44 @@ window.TA_AI = (function () {
 
   async function send(text) {
     const clean = (text || '').trim();
-    if (!clean || busy) return;
+    const imgObj = pendingImage;
+    if ((!clean && !imgObj) || busy) return;
+
     const priorHistory = history.slice(-6).map(h => ({
       role: h.role,
       content: h.agentData ? `${h.agentData.mentor?.headline || ''}: ${h.agentData.mentor?.tldr || ''}` : (h.content || '')
     }));
-    history.push({ role: 'user', content: clean });
+
+    const displayPrompt = clean || 'Analyze this trading screenshot in detail.';
+    const msgKey = `img_${Date.now()}_${Math.floor(Math.random() * 999)}`;
+    const userEntry = { role: 'user', content: displayPrompt };
+    if (imgObj) {
+      userEntry.msgKey = msgKey;
+      userEntry.imageMeta = { name: imgObj.name, sizeKB: imgObj.sizeKB, w: imgObj.w, h: imgObj.h };
+      sessionImages[msgKey] = imgObj.dataUrl;
+    }
+
+    history.push(userEntry);
     saveHistory();
+    pendingImage = null;
+    if (fileInputEl) fileInputEl.value = '';
+    renderAttachmentPreview();
     if (inputEl) { inputEl.value = ''; resizeInput(); }
-    busy = true;
+    busy = imgObj ? 'vision' : true;
     renderMessages();
 
     try {
+      const payload = {
+        question: displayPrompt,
+        mode: activeMode,
+        context: buildContext(displayPrompt),
+        history: priorHistory
+      };
+      if (imgObj) payload.image = { dataUrl: imgObj.dataUrl, name: imgObj.name };
       const res = await fetch('/api/ai/agent', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: clean,
-          mode: activeMode,
-          context: buildContext(clean),
-          history: priorHistory
-        })
+        body: JSON.stringify(payload)
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -369,9 +509,15 @@ window.TA_AI = (function () {
         <button class="ai-chip" data-ap="Show me a Bull Call Spread options payoff example with exact strike, debit, breakeven and profit curve!">📈 Payoff Curve</button>
         <button class="ai-chip" data-ap="Show a Double Bottom breakout with entry, stop-loss and target levels on a candlestick chart!">🕯 Chart Example</button>
       </div>
+      <div id="ai-drop-overlay" class="ai-drop-overlay hidden">
+        <div class="ai-drop-box">📷 Drop your chart or broker screenshot to analyze</div>
+      </div>
       <div id="ai-messages" class="ai-messages"></div>
+      <div id="ai-attach-bar" class="ai-attach-bar hidden"></div>
       <form id="ai-form" class="ai-input-bar">
-        <textarea id="ai-input" rows="1" placeholder="Ask anything — runs 5 agents + live diagram & web KB… (Shift+Enter for newline)" autocomplete="off"></textarea>
+        <input id="ai-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" style="display:none" />
+        <button type="button" id="ai-attach-btn" class="icon-btn ai-attach-btn" title="Attach screenshot (or paste with ⌘V / Ctrl+V)" aria-label="Attach screenshot">📎</button>
+        <textarea id="ai-input" rows="1" placeholder="Ask anything or paste/attach a chart screenshot… (Shift+Enter for newline)" autocomplete="off"></textarea>
         <button type="submit" class="btn btn-primary btn-sm ai-send-btn">Ask</button>
       </form>
     `;
@@ -380,6 +526,56 @@ window.TA_AI = (function () {
     msgEl = drawerEl.querySelector('#ai-messages');
     inputEl = drawerEl.querySelector('#ai-input');
     subEl = drawerEl.querySelector('#ai-status-sub');
+    attachBarEl = drawerEl.querySelector('#ai-attach-bar');
+    fileInputEl = drawerEl.querySelector('#ai-file-input');
+    const dropOverlay = drawerEl.querySelector('#ai-drop-overlay');
+
+    drawerEl.querySelector('#ai-attach-btn').addEventListener('click', () => fileInputEl && fileInputEl.click());
+    fileInputEl.addEventListener('change', e => {
+      const f = e.target.files && e.target.files[0];
+      if (f) handleImageFile(f);
+    });
+
+    // Clipboard screenshot paste (Cmd+V / Ctrl+V) inside the AI popup
+    drawerEl.addEventListener('paste', e => {
+      const items = (e.clipboardData && e.clipboardData.items) || [];
+      for (const it of items) {
+        if (it.type && it.type.startsWith('image/')) {
+          const f = it.getAsFile();
+          if (f) {
+            e.preventDefault();
+            handleImageFile(f);
+            break;
+          }
+        }
+      }
+    });
+
+    // Drag & drop image files onto the AI popup
+    let dragDepth = 0;
+    drawerEl.addEventListener('dragenter', e => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+        e.preventDefault();
+        dragDepth++;
+        dropOverlay.classList.remove('hidden');
+      }
+    });
+    drawerEl.addEventListener('dragover', e => {
+      if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) e.preventDefault();
+    });
+    drawerEl.addEventListener('dragleave', () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) dropOverlay.classList.add('hidden');
+    });
+    drawerEl.addEventListener('drop', e => {
+      dragDepth = 0;
+      dropOverlay.classList.add('hidden');
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f && f.type && f.type.startsWith('image/')) {
+        e.preventDefault();
+        handleImageFile(f);
+      }
+    });
 
     drawerEl.querySelector('#ai-close').addEventListener('click', close);
     const expBtn = drawerEl.querySelector('#ai-expand');
