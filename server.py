@@ -10,6 +10,7 @@ Apex TradeLab — Static Server + Parallel Agentic AI & Live Web Research Proxy
 - GET  /api/ai/status -> health & capability check.
 """
 import concurrent.futures
+import datetime
 import gzip
 import html
 import json
@@ -20,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -105,14 +107,95 @@ def is_finance_relevant(title: str, snippet: str, query: str = "") -> bool:
     return True
 
 
-def search_wikipedia(query: str):
+def search_google_news_rss(raw_query: str):
+    results = []
+    try:
+        qs = urllib.parse.urlencode({
+            "q": raw_query.strip(),
+            "hl": "en-IN",
+            "gl": "IN",
+            "ceid": "IN:en"
+        })
+        req = urllib.request.Request(
+            f"https://news.google.com/rss/search?{qs}",
+            headers={"User-Agent": "Mozilla/5.0 (compatible; ApexTradeLab/1.0)"}
+        )
+        with urllib.request.urlopen(req, timeout=5.5) as resp:
+            xml_txt = resp.read().decode("utf-8", errors="replace")
+        root = ET.fromstring(xml_txt)
+        for it in root.findall(".//item")[:5]:
+            title = html.unescape((it.findtext("title") or "")).strip()
+            link = (it.findtext("link") or "").strip()
+            pub = (it.findtext("pubDate") or "").strip()
+            desc_raw = html.unescape(it.findtext("description") or "")
+            desc = re.sub(r"<[^>]+>", " ", desc_raw)
+            desc = re.sub(r"\s+", " ", desc).strip()[:280]
+            if not title or not link:
+                continue
+            snippet = f"[{pub[:16]}] {desc}" if pub else desc
+            results.append({
+                "title": title[:110],
+                "url": link,
+                "snippet": snippet or title,
+                "origin": "Google News"
+            })
+    except Exception:
+        pass
+    return results
+
+
+def search_bing_news_rss(raw_query: str):
+    results = []
+    try:
+        qs = urllib.parse.urlencode({"q": raw_query.strip(), "format": "rss"})
+        req = urllib.request.Request(
+            f"https://www.bing.com/news/search?{qs}",
+            headers={"User-Agent": "Mozilla/5.0 (compatible; ApexTradeLab/1.0)"}
+        )
+        with urllib.request.urlopen(req, timeout=5.5) as resp:
+            xml_txt = resp.read().decode("utf-8", errors="replace")
+        root = ET.fromstring(xml_txt)
+        for it in root.findall(".//item")[:5]:
+            title = html.unescape((it.findtext("title") or "")).strip()
+            link = (it.findtext("link") or "").strip()
+            # Unwrap Bing redirect URL so links go cleanly to the real publisher
+            try:
+                parsed = urllib.parse.urlparse(link)
+                real = urllib.parse.parse_qs(parsed.query).get("url", [None])[0]
+                if real and real.startswith(("http://", "https://")):
+                    link = real
+            except Exception:
+                pass
+            pub = (it.findtext("pubDate") or "").strip()
+            desc = html.unescape(re.sub(r"<[^>]+>", " ", it.findtext("description") or ""))
+            desc = re.sub(r"\s+", " ", desc).strip()[:320]
+            if not title or not link:
+                continue
+            snippet = f"[{pub[:16]}] {desc}" if pub else desc
+            results.append({
+                "title": title[:110],
+                "url": link,
+                "snippet": snippet or title,
+                "origin": "Live Web"
+            })
+    except Exception:
+        pass
+    return results
+
+
+def query_looks_finance(raw_query: str) -> bool:
+    return bool(FINANCE_RE.search(raw_query or ""))
+
+
+def search_wikipedia(query: str, finance_mode: bool = True):
     results = []
     try:
         words = query.split()
         search_attempts = [query]
-        if len(words) >= 3:
+        if finance_mode and len(words) >= 3:
             search_attempts.append(" ".join(words[:2]))
-        search_attempts.append(f"{query} finance")
+        if finance_mode:
+            search_attempts.append(f"{query} finance")
         seen_titles = set()
         for sq in search_attempts:
             qs = urllib.parse.urlencode({
@@ -128,7 +211,11 @@ def search_wikipedia(query: str):
             for h in hits:
                 title = html.unescape(h.get("title") or "").strip()
                 snippet = html.unescape(re.sub(r"<[^>]+>", "", h.get("snippet") or "")).strip()
-                if not title or title in seen_titles or not is_finance_relevant(title, snippet, query):
+                if not title or title in seen_titles:
+                    continue
+                if finance_mode and not is_finance_relevant(title, snippet, query):
+                    continue
+                if not finance_mode and "disambiguation" in title.lower():
                     continue
                 seen_titles.add(title)
                 slug = urllib.parse.quote(title.replace(" ", "_"))
@@ -138,18 +225,18 @@ def search_wikipedia(query: str):
                     "snippet": snippet[:280],
                     "origin": "Wikipedia"
                 })
-                if len(results) >= 3:
+                if len(results) >= 2:
                     return results
     except Exception:
         pass
     return results
 
 
-def search_duckduckgo(query: str):
+def search_duckduckgo(query: str, finance_mode: bool = True):
     results = []
     try:
         qs = urllib.parse.urlencode({
-            "q": f"{query} trading finance",
+            "q": f"{query} trading finance" if finance_mode else query,
             "format": "json",
             "no_html": 1,
             "skip_disambig": 1
@@ -158,7 +245,7 @@ def search_duckduckgo(query: str):
         abs_text = html.unescape((data.get("AbstractText") or "").strip())
         abs_url = (data.get("AbstractURL") or "").strip()
         abs_head = html.unescape((data.get("Heading") or query).strip())
-        if abs_text and abs_url and is_finance_relevant(abs_head, abs_text, query):
+        if abs_text and abs_url and (not finance_mode or is_finance_relevant(abs_head, abs_text, query)):
             results.append({
                 "title": abs_head,
                 "url": abs_url,
@@ -169,7 +256,7 @@ def search_duckduckgo(query: str):
             if isinstance(topic, dict) and topic.get("Text") and topic.get("FirstURL"):
                 t_txt = html.unescape(topic["Text"]).strip()
                 t_title = (t_txt.split(" - ")[0])[:80]
-                if not is_finance_relevant(t_title, t_txt, query):
+                if finance_mode and not is_finance_relevant(t_title, t_txt, query):
                     continue
                 results.append({
                     "title": t_title,
@@ -177,7 +264,7 @@ def search_duckduckgo(query: str):
                     "snippet": t_txt[:240],
                     "origin": "Web"
                 })
-            if len(results) >= 3:
+            if len(results) >= 2:
                 break
     except Exception:
         pass
@@ -218,27 +305,51 @@ def search_tavily(query: str):
 
 def run_parallel_web_research(raw_query: str):
     q = clean_search_query(raw_query)
-    if not q:
+    if not q and not (raw_query or "").strip():
         return []
-    sources = []
-    seen = set()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        futs = [
-            pool.submit(search_wikipedia, q),
-            pool.submit(search_duckduckgo, q),
-        ]
+    finance_mode = query_looks_finance(raw_query)
+    live_q = (raw_query or q).strip()[:120]
+
+    # Run all live web, news, and encyclopedia sources concurrently!
+    buckets = {"bing": [], "gnews": [], "wiki": [], "ddg": [], "tavily": []}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+        fut_map = {
+            pool.submit(search_bing_news_rss, live_q): "bing",
+            pool.submit(search_google_news_rss, live_q): "gnews",
+            pool.submit(search_wikipedia, q or live_q, finance_mode): "wiki",
+            pool.submit(search_duckduckgo, q or live_q, finance_mode): "ddg",
+        }
         if TAVILY_API_KEY:
-            futs.append(pool.submit(search_tavily, raw_query))
-        for fut in concurrent.futures.as_completed(futs, timeout=7.0):
+            fut_map[pool.submit(search_tavily, raw_query)] = "tavily"
+        for fut in concurrent.futures.as_completed(fut_map, timeout=7.5):
+            key = fut_map[fut]
             try:
-                for item in fut.result() or []:
-                    u = item.get("url", "").strip()
-                    if u and u not in seen:
-                        seen.add(u)
-                        sources.append(item)
+                buckets[key] = fut.result() or []
             except Exception:
                 pass
-    return sources[:5]
+
+    # Prioritize Tavily (if set) -> live Bing/Google news snippets -> Wikipedia -> DDG
+    # For evergreen finance concepts, put Wikipedia right alongside news!
+    order = (
+        ["tavily", "wiki", "ddg", "bing", "gnews"]
+        if finance_mode
+        else ["tavily", "bing", "gnews", "wiki", "ddg"]
+    )
+    sources = []
+    seen_urls = set()
+    seen_titles = set()
+    for name in order:
+        for item in buckets[name]:
+            u = (item.get("url") or "").strip()
+            t = (item.get("title") or "").strip().lower()[:60]
+            if not u or u in seen_urls or t in seen_titles:
+                continue
+            seen_urls.add(u)
+            seen_titles.add(t)
+            sources.append(item)
+            if len(sources) >= 7:
+                return sources
+    return sources
 
 
 def call_azure_openai(messages, max_tokens=2600):
@@ -306,12 +417,14 @@ def build_agent_context(req_data):
         f"{h.get('role','user').upper()}: {str(h.get('content',''))[:260]}"
         for h in hist[-4:]
     )
+    now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     return (
+        f"Current live date/time: {now_str}\n"
         f"Current screen: {view} {('('+detail+')') if detail else ''}\n"
         f"{progress}\n\n"
         f"Recent conversation:\n{hist_txt or '(new question)'}\n\n"
         f"Apex TradeLab matching curriculum:\n{acad_txt}\n\n"
-        f"Live internet knowledge base snippets:\n{web_txt}"
+        f"LIVE INTERNET SEARCH RESULTS (fetched just now):\n{web_txt}"
     )
 
 
@@ -358,7 +471,10 @@ def run_mentor_agent(question: str, mode: str, shared_ctx: str, image_data_url: 
 
     system = (
         "You are the Concept & Math Mentor Agent inside Apex TradeLab.\n"
-        "Audience: Senior Software Engineer learning trading from Beginner to Pro.\n"
+        "Audience: Senior Software Engineer learning trading from Beginner to Pro (and you can also answer general live-news/sports/world questions directly using the fetched web results!).\n"
+        "IMPORTANT: LIVE INTERNET ACCESS IS ENABLED! Fresh results from Bing News, Google News, Wikipedia, and DuckDuckGo are already fetched and placed under `LIVE INTERNET SEARCH RESULTS` in Context.\n"
+        "Use those exact headlines, dates, scores, prices, and snippets to answer directly — NEVER say 'I do not have live internet access' when live search results are present!\n"
+        "Only note specific missing numbers (e.g., exact ball-by-ball score) if they genuinely aren't present in the snippets.\n"
         f"{style_note}{vision_note}\n"
         "CRITICAL: Return ONLY valid JSON (no markdown fences, no prose outside JSON) matching this exact schema:\n"
         "{\n"
@@ -399,6 +515,7 @@ def run_visual_agent(question: str, mode: str, shared_ctx: str, image_data_url: 
     )
     system = (
         "You are the Visual Designer Agent inside Apex TradeLab.\n"
+        "IMPORTANT: Live internet results are provided under `LIVE INTERNET SEARCH RESULTS` in Context. When real numbers, dates, scores, or prices appear there, visualize THOSE real facts (e.g., bars/timeline/summary flow) — never tell the user to manually visit a website instead!\n"
         f"{vision_note}"
         "Create ONE crisp, accurate, creative data visualization or diagram JSON that visually teaches the user's question and worked example using real numbers.\n"
         "Choose the BEST type from these 6 schemas and return ONLY valid JSON (no markdown fences, no commentary):\n\n"
@@ -435,6 +552,7 @@ def run_coach_agent(question: str, mode: str, shared_ctx: str, image_data_url: s
     )
     system = (
         "You are the Pro Risk & Action Coach Agent inside Apex TradeLab.\n"
+        "IMPORTANT: Live internet results are provided under `LIVE INTERNET SEARCH RESULTS` in Context. Synthesize real dates/facts directly in `webNote` and `proInsight` (for non-trading live queries, keep tips concise and grounded in the fetched sources!).\n"
         f"{vision_note}"
         "Your job runs IN PARALLEL with the Concept Mentor: add real-world edge, pitfalls, live web synthesis, a mini self-check quiz, next app navigation action, and follow-up questions.\n"
         f"Valid app views for nextAction.view: {valid_views}.\n"

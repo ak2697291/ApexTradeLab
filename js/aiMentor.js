@@ -177,11 +177,12 @@ window.TA_AI = (function () {
       const hay = (it.title + ' ' + it.snippet).toLowerCase();
       let score = 0;
       terms.forEach(t => {
+        if (t.length <= 2) return;
         if (it.title.toLowerCase().includes(t)) score += 3;
-        else if (hay.includes(t)) score += 1;
+        else if (new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(hay)) score += 1;
       });
       return { it, score };
-    }).filter(x => x.score > 0).sort((a, b) => b.score - a.score);
+    }).filter(x => x.score >= 3).sort((a, b) => b.score - a.score);
     return scored.slice(0, 5).map(x => x.it);
   }
 
