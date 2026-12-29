@@ -58,31 +58,81 @@ window.TA_AI_VISUALS = (function () {
     if (candles.length < 3) return '';
 
     const levels = (Array.isArray(spec.levels) ? spec.levels : []).filter(l => l && isFinite(+l.price));
-    const W = 520, H = 250, padL = 16, padR = 96, padT = 22, padB = 34;
+    const W = 560, H = 264, padL = 16, padR = 132, padT = 22, padB = 34;
     const allPrices = candles.flatMap(c => [+c.h, +c.l]).concat(levels.map(l => +l.price));
     let minP = Math.min(...allPrices), maxP = Math.max(...allPrices);
     const span = Math.max(1e-6, maxP - minP);
-    minP -= span * 0.1;
-    maxP += span * 0.1;
+    minP -= span * 0.12;
+    maxP += span * 0.12;
     const toY = p => padT + (1 - (p - minP) / (maxP - minP)) * (H - padT - padB);
     const plotW = W - padL - padR;
     const step = plotW / candles.length;
     const bw = Math.max(6, Math.min(22, step * 0.58));
 
+    // Collision-free vertical layout for right-axis level pills (two-pass relaxation + leader lines)
+    const PILL_H = 18;
+    const MIN_GAP = 22;
+    const pillItems = levels.map(lv => {
+      const priceNum = +lv.price;
+      const lineY = toY(priceNum);
+      const priceStr = priceNum >= 100 ? priceNum.toFixed(0) : priceNum.toFixed(2);
+      const rawLabel = String(lv.label || '').trim();
+      const shortLabel = rawLabel.length > 12 ? rawLabel.slice(0, 11) + '…' : rawLabel;
+      const label = `${shortLabel} ${priceStr}`.trim();
+      return {
+        lineY,
+        labelY: lineY,
+        col: colorVar(lv.tone || 'accent'),
+        label,
+        tone: (lv.tone || 'accent').toLowerCase()
+      };
+    }).sort((a, b) => a.lineY - b.lineY);
+
+    // Forward pass: push overlapping lower pills downward
+    for (let i = 1; i < pillItems.length; i++) {
+      if (pillItems[i].labelY - pillItems[i - 1].labelY < MIN_GAP) {
+        pillItems[i].labelY = pillItems[i - 1].labelY + MIN_GAP;
+      }
+    }
+    // Backward pass: clamp within plot bottom and cascade upward
+    const maxPillY = H - padB + 4;
+    const minPillY = padT - 6;
+    if (pillItems.length && pillItems[pillItems.length - 1].labelY > maxPillY) {
+      pillItems[pillItems.length - 1].labelY = maxPillY;
+      for (let i = pillItems.length - 2; i >= 0; i--) {
+        if (pillItems[i + 1].labelY - pillItems[i].labelY < MIN_GAP) {
+          pillItems[i].labelY = pillItems[i + 1].labelY - MIN_GAP;
+        }
+      }
+    }
+    if (pillItems.length && pillItems[0].labelY < minPillY) {
+      pillItems[0].labelY = minPillY;
+      for (let i = 1; i < pillItems.length; i++) {
+        if (pillItems[i].labelY - pillItems[i - 1].labelY < MIN_GAP) {
+          pillItems[i].labelY = pillItems[i - 1].labelY + MIN_GAP;
+        }
+      }
+    }
+
+    // Draw grid ticks only where no level pill collides nearby
     const grid = [0, 0.25, 0.5, 0.75, 1].map(f => {
       const y = padT + f * (H - padT - padB);
       const pv = maxP - f * (maxP - minP);
+      const hidesTick = pillItems.some(pi => Math.abs(pi.labelY - y) < 15);
       return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>
-        <text x="${W - padR + 6}" y="${(y + 3.5).toFixed(1)}" fill="var(--text-dim)" font-size="9.5" font-family="var(--font-mono)">${pv >= 100 ? pv.toFixed(0) : pv.toFixed(2)}</text>`;
+        ${hidesTick ? '' : `<text x="${W - padR + 10}" y="${(y + 3.5).toFixed(1)}" fill="var(--text-dim)" font-size="9.5" font-family="var(--font-mono)">${pv >= 100 ? pv.toFixed(0) : pv.toFixed(2)}</text>`}`;
     }).join('');
 
-    const levelSvg = levels.map(lv => {
-      const y = toY(+lv.price);
-      const col = colorVar(lv.tone || 'accent');
-      const label = `${lv.label || ''} ${(+lv.price) >= 100 ? (+lv.price).toFixed(0) : (+lv.price).toFixed(2)}`.trim();
-      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${col}" stroke-width="1.5" stroke-dasharray="5 4" opacity="0.92"/>
-        <rect x="${W - padR + 3}" y="${(y - 8.5).toFixed(1)}" width="${padR - 8}" height="17" rx="5" fill="${col}"/>
-        <text x="${W - padR + 8}" y="${(y + 3.5).toFixed(1)}" fill="#0b1020" font-size="9" font-weight="800" font-family="var(--font-mono)">${esc(label.slice(0, 14))}</text>`;
+    const levelSvg = pillItems.map(pi => {
+      const xEnd = W - padR;
+      const pillX = xEnd + 8;
+      const leader = Math.abs(pi.labelY - pi.lineY) > 1.5
+        ? `<polyline points="${xEnd},${pi.lineY.toFixed(1)} ${xEnd + 4},${pi.labelY.toFixed(1)} ${pillX},${pi.labelY.toFixed(1)}" fill="none" stroke="${pi.col}" stroke-width="1.3" opacity="0.85"/>`
+        : `<line x1="${xEnd}" y1="${pi.lineY.toFixed(1)}" x2="${pillX}" y2="${pi.lineY.toFixed(1)}" stroke="${pi.col}" stroke-width="1.4"/>`;
+      return `<line x1="${padL}" y1="${pi.lineY.toFixed(1)}" x2="${xEnd}" y2="${pi.lineY.toFixed(1)}" stroke="${pi.col}" stroke-width="1.4" stroke-dasharray="5 4" opacity="0.9"/>
+        ${leader}
+        <rect x="${pillX}" y="${(pi.labelY - PILL_H / 2).toFixed(1)}" width="${padR - 14}" height="${PILL_H}" rx="5" fill="${pi.col}"/>
+        <text class="ai-lv-txt ${pi.tone === 'amber' ? 'amber' : ''}" x="${pillX + 7}" y="${(pi.labelY + 3.5).toFixed(1)}" font-size="9" font-weight="800" font-family="var(--font-mono)">${esc(pi.label.slice(0, 18))}</text>`;
     }).join('');
 
     const barSvg = candles.map((c, i) => {
@@ -161,7 +211,7 @@ window.TA_AI_VISUALS = (function () {
     ).slice(0, 3);
     if (!series.length) return '';
 
-    const W = 520, H = 240, padL = 50, padR = 20, padT = 28, padB = 38;
+    const W = 540, H = 252, padL = 50, padR = 24, padT = 38, padB = 38;
     const allPts = series.flatMap(sr => sr.points.filter(p => isFinite(+p.x) && isFinite(+p.y)));
     if (allPts.length < 2) return '';
     let minX = Math.min(...allPts.map(p => +p.x)), maxX = Math.max(...allPts.map(p => +p.x));
@@ -205,11 +255,30 @@ window.TA_AI_VISUALS = (function () {
       return `${area}<path d="${d}" fill="none" stroke="${col}" stroke-width="${i === 0 ? 2.6 : 2}" ${sr.dashed ? 'stroke-dasharray="5 4"' : ''} stroke-linecap="round" stroke-linejoin="round"/>${dots}`;
     }).join('');
 
-    const markers = (Array.isArray(spec.markers) ? spec.markers : []).filter(m => m && isFinite(+m.x)).map(m => {
-      const x = toX(+m.x);
-      const col = colorVar(m.tone || 'amber');
-      return `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${H - padB}" stroke="${col}" stroke-width="1.3" stroke-dasharray="4 3"/>
-        <text x="${x.toFixed(1)}" y="${padT - 8}" text-anchor="middle" fill="${col}" font-size="9.5" font-weight="800" font-family="var(--font-mono)">${esc(m.label || '')}</text>`;
+    // Stagger colliding top marker labels across vertical lanes
+    const markerItems = (Array.isArray(spec.markers) ? spec.markers : [])
+      .filter(m => m && isFinite(+m.x))
+      .map(m => {
+        const lbl = String(m.label || '').slice(0, 16);
+        return { x: toX(+m.x), col: colorVar(m.tone || 'amber'), lbl, halfW: (lbl.length * 5.6 + 8) / 2, lane: 0 };
+      })
+      .sort((a, b) => a.x - b.x);
+    const laneRight = [-999, -999, -999];
+    markerItems.forEach(mi => {
+      const lx = Math.max(padL + mi.halfW, Math.min(W - padR - mi.halfW, mi.x));
+      mi.lx = lx;
+      let chosen = 0;
+      for (let ln = 0; ln < laneRight.length; ln++) {
+        if (lx - mi.halfW > laneRight[ln] + 6) { chosen = ln; break; }
+        if (ln === laneRight.length - 1) chosen = ln;
+      }
+      mi.lane = chosen;
+      laneRight[chosen] = lx + mi.halfW;
+    });
+    const markers = markerItems.map(mi => {
+      const ly = padT - 8 - mi.lane * 13;
+      return `<line x1="${mi.x.toFixed(1)}" y1="${padT}" x2="${mi.x.toFixed(1)}" y2="${H - padB}" stroke="${mi.col}" stroke-width="1.3" stroke-dasharray="4 3"/>
+        <text x="${mi.lx.toFixed(1)}" y="${Math.max(11, ly).toFixed(1)}" text-anchor="middle" fill="${mi.col}" font-size="9.5" font-weight="800" font-family="var(--font-mono)">${esc(mi.lbl)}</text>`;
     }).join('');
 
     const legend = series.length > 1

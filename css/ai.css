@@ -765,6 +765,9 @@
 }
 .ai-vis-hover { cursor: crosshair; transition: opacity 0.14s ease; }
 .ai-vis-hover:hover { opacity: 0.8; }
+.ai-lv-txt { fill: #07101d; }
+[data-theme="light"] .ai-lv-txt { fill: #ffffff; }
+[data-theme="light"] .ai-lv-txt.amber { fill: #0f172a; }
 .ai-visual-cap {
   font-size: 11.5px;
   color: var(--text-dim);
