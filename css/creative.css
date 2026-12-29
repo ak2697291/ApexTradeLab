@@ -36,6 +36,28 @@ body {
   color: var(--text-muted);
 }
 
+/* Pro Pattern Trading Simulator inside Trading Arcade */
+.sim-chart-wrap {
+  padding: 6px;
+}
+.sim-chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 12px;
+  user-select: none;
+}
+.sim-math-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+
 /* Generous bottom padding so floating Ask Apex AI button never crowds text */
 .view-container {
   padding-bottom: 112px;
